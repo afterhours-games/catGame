@@ -10,104 +10,20 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { v, node, ball, drum, tube, box, bake, makeCat, makeEnemy, makeWeapon } from './models.ts'
-import { boundary, districts, districtSize, layouts, ray, clear, insideZone, ruinsDistance, type Point } from './world.ts'
+import { districts, districtSize, layouts, ray, clear, insideZone, ruinsDistance, type Point } from './world.ts'
 import type { Game, Outfit, Enemy } from './game.ts'
-import { clawMarks, nightMarket, shopLamp } from './night.ts'
+import { buildNeighborhoods, clawMarks, harbor, lampColors, nightMarket, shopLamp } from './night.ts'
 
-function pavement(land: ReturnType<typeof node>, layout: number) {
-  for (let i = -9; i < 9; i++)
-    for (let j = -9; j < 9; j++) {
-      const shop = layout === 0 && i >= -3 && i < 3 && j >= 4 && j < 8
-      const color = shop
-        ? (i + j) % 2
-          ? '827182'
-          : '967e89'
-        : [
-            ['424965', '414660', '454960'],
-            ['365561', '385463', '395966'],
-            ['514660', '50455e', '534965'],
-          ][layout][Math.abs(i * 3 + j * 7 + i * j) % 3]
-      box(land, i * 2 + 1, -0.056, j * 2 + 1, 1.98, 0.11, 1.98, color)
-    }
-  for (let i = -8; i <= 8; i++) {
-    box(land, i * 2, 0.008, 3, 0.98, 0.014, 0.086, 'e3b778')
-    box(land, -4, 0.008, i * 2, 0.084, 0.014, 0.98, 'cfac7e')
-  }
-  for (const x of [-2, 0, 2])
-    for (let j = 0; j < 5; j++) box(land, x + j * 0.36 - 0.75, 0.013, 5.2, 0.22, 0.01, 2, 'adabb8')
-  for (let i = -4; i < 13; i += 4) box(land, 12, 0.01, i, 7, 0.014, 0.09, '949bb2')
-  for (const x of layout === 0 ? [-2.54, 2.54] : []) {
-    drum(land, x, 0.42, 7.34, 0.62, 0.84, 'b55b4e', 0.77)
-    for (let i = 0; i < 6; i++)
-      ball(
-        land,
-        x + 0.22 * Math.sin(i),
-        1.04,
-        7.34 + 0.21 * Math.cos(i),
-        0.36,
-        0.65,
-        0.37,
-        i % 2 ? '4fbb81' : '309678',
-      ).rotation.z = Math.sin(i) * 0.8
-    drum(land, x, 1.6, 8, 0.5, 0.69, 'ff785b')
-    drum(land, x, 1.98, 8, 0.35, 0.12, 'ffcf73')
-  }
-  for (const x of [-15, 6, 15])
-    for (const z of [-12, 4, 14]) {
-      drum(land, x, 0.004, z, 1.36, 0.022, '2d324c')
-      drum(land, x, 0.018, z, 1.18, 0.024, '515370')
-      for (let j = -2; j <= 2; j++) box(land, x, 0.035, z + j * 0.17, 0.72, 0.012, 0.065, '2b324d')
-    }
-  for (let i = 0; i < 160; i++) {
-    const x = Math.sin(i * 48.13) * 16.8,
-      z = Math.cos(i * 91.03) * 16.7
-    box(land, x, 0.017, z, 0.046, 0.01, 0.139, i % 2 ? '91646c' : '938288').rotation.y = i
-  }
-}
-
-function district(layout: number, opening = false) {
+function openingDistrict() {
   const land = node()
-  if (!opening) pavement(land, layout)
-  for (const b of layouts[layout]) {
-    const { x, z, w, d, kind } = b
-    if (opening && b.action < 0) continue
-    box(land, x, 0.02, z, w + 0.38, 0.055, d + 0.38, opening ? '0c1825' : '292b47')
-    if (kind === 'car') {
-      const car = node(land, x, 0, z)
-      car.rotation.y = d > w ? Math.PI / 2 : 0
-      const c = x === 12 ? 'dc696e' : x === 0 ? 'e39149' : '5188af'
-      box(car, 0, 0.51, 0, 4.8, 0.78, 2.29, c)
-      box(car, 0, 1, 0, 2.95, 0.48, 2.13, '223657')
-      box(car, 0, 1.29, 0, 2.23, 0.15, 2, c)
-      for (const s of [-1, 1]) {
-        box(car, 2.4, 0.66, s * 0.76, 0.14, 0.32, 0.47, 'fff4ae')
-        box(car, -2.39, 0.65, s * 0.76, 0.15, 0.26, 0.45, 'f94068')
-        for (const a of [-1, 1]) ball(car, s * 1.45, 0.4, a * 1.05, 0.8, 0.8, 0.38, '252836')
-      }
-      bake(car)
-      continue
-    }
-    if (kind === 'bush') {
-      box(land, x, 0.24, z, w, 0.48, d, '9e7082')
-      for (let i = 0; i < 12; i++)
-        ball(
-          land,
-          x + (((i % 4) - 1.5) * w) / 4,
-          0.7,
-          z + ((Math.floor(i / 4) - 1) * d) / 3,
-          w / 3,
-          1 + (i % 3) * 0.24,
-          d / 2,
-          ['347577', '469c8e', '3a8786'][i % 3],
-        )
-      continue
-    }
-    const crate = kind === 'crate',
-      shelf = kind === 'shelf'
+  for (const { x, z, w, d, kind, action } of layouts[0]) {
+    if (action < 0) continue
+    box(land, x, 0.02, z, w + 0.38, 0.055, d + 0.38, '0c1825')
+    const crate = kind === 'crate'
     const h = crate ? 0.72 : 1.34
     box(land, x, h / 2, z, w, h, d, crate ? 'b5714e' : '4c456d')
     box(land, x, h, z, w + 0.08, 0.12, d + 0.08, crate ? 'e8ac6c' : '9587ad')
-    if (shelf || crate) {
+    if (crate) {
       for (let i = 0; i < 6; i++) {
         const px = x + w * ((i % 2) - 0.5) * 0.45,
           pz = z + d * (Math.floor(i / 2) - 1) * 0.32
@@ -130,29 +46,8 @@ function district(layout: number, opening = false) {
     }
     if (kind === 'tunnel') box(land, x, 0.48, z, 1.7, 0.96, d + 0.02, '242138')
   }
-  if (!opening) streetLights(land)
   bake(land)
   return land
-}
-function streetLights(land: ReturnType<typeof node>) {
-  for (let i = 0; i < 12; i++) {
-    const x = i % 2 ? 16.5 : -16.5,
-      z = Math.floor(i / 2) * 6 - 15
-    drum(land, x, 0.17, z, 0.68, 0.34, '282844')
-    drum(land, x, 1, z, 0.14, 1.9, '252741')
-    drum(land, x, 2, z, 0.59, 0.61, 'ffce73')
-    drum(land, x, 2.39, z, 0.8, 0.23, 'da5667', 0.25)
-    for (let j = 0; j < 4; j++)
-      drum(
-        land,
-        x,
-        0.01 + j * 0.005,
-        z,
-        3.7 - j * 0.7,
-        0.009,
-        ['514b63', '655263', '895e63', 'b7755c'][j],
-      )
-  }
 }
 function wreckage() {
   const rubble = node()
@@ -168,52 +63,21 @@ function wreckage() {
 }
 function street() {
   const land = node()
-  const size = boundary * 2 + 100
-  box(land, 0, -0.18, 0, size, 0.3, size, '1a1b38')
-  // Clones share the baked geometry. Babylon culls off-camera blocks.
-  const templates = layouts.map((_, i) => district(i))
-  const opening = district(0, true)
+  const neighborhood = buildNeighborhoods(land)
+  const opening = openingDistrict()
   opening.parent = land
-  const shops = nightMarket(opening)
+  const storefronts = nightMarket(opening)
   const rubble = wreckage()
-  const tiles = districts.map(({ x, z, layout, mirror }) => {
-    const tile = x === 0 && z === 0 ? opening : templates[layout].clone('district', land)!
-    tile.position.set(x, 0, z)
-    tile.scaling.x = mirror
+  const tiles = districts.map((center) => {
+    const { tile, shops } = center.x === 0 && center.z === 0
+      ? { tile: opening, shops: storefronts }
+      : neighborhood(center)
     const debris = rubble.clone('ruins', land)!
-    debris.position.set(x, 0, z)
-    return { tile, debris }
+    debris.position.copyFrom(tile.position)
+    return { tile, shops, debris }
   })
   rubble.dispose()
-  for (const template of templates) template.dispose()
-  const row = node()
-  box(row, 0, 0.35, 0, districtSize, 0.7, 0.5, '4c456d')
-  box(row, 0, 0.7, 0, districtSize, 0.12, 0.58, '66628a')
-  for (let i = -3; i <= 3; i++) {
-    const x = (districtSize / 7) * i
-    const color = ['373359', '614262', '2e4766'][Math.abs(i) % 3]
-    box(row, x, 1, 4, 5.08, 2, 6, color)
-    box(row, x, 2, 4, 5.16, 0.2, 6.28, '26264c')
-    for (let k = 0; k < 6; k++) {
-      box(row, x - 2.1 + k * 0.84, 2.2, 4, 0.805, 0.24, 5.93, color)
-      box(row, x - 2.1 + k * 0.84, 1.15, 0.86, 0.56, 1, 0.24, k % 3 ? 'ffbb66' : '794459')
-    }
-    box(row, x, 1.64, 0.77, 5.04, 0.15, 0.57, 'bd556a')
-    box(row, x + 0.8, 2.52, 4, 1.36, 0.56, 1.35, '57516e')
-    drum(row, x + 0.8, 2.86, 4, 1, 0.12, '343353')
-    for (const dx of [-1.75, 1.75]) {
-      drum(row, x + dx, 1.36, 0.37, 0.45, 0.62, 'ff745d')
-      drum(row, x + dx, 1.72, 0.37, 0.29, 0.13, 'ffd687')
-    }
-  }
-  bake(row)
-  for (let edge = 0; edge < 4; edge++) {
-    const side = node(land)
-    side.rotation.y = (edge * Math.PI) / 2
-    for (let x = -boundary + districtSize / 2; x < boundary; x += districtSize)
-      row.clone('rooftops', side)!.position.set(x, 0, boundary)
-  }
-  row.dispose()
+  harbor(land)
   const lighting = node(land)
   const lights: [number, number, string][] = [
     [-3.2, 7.4, 'ff9166'],
@@ -236,24 +100,25 @@ function street() {
     activeDistrict = local
     lighting.position.set(local.x, 0, local.z)
     lighting.scaling.x = local.mirror
-    const market = local.x === 0 && local.z === 0
+    const colors = lampColors(local)
     for (const i of [0, 1]) {
       const light = sources[i]
-      const [x, z, color] = lights[i]
-      if (market) light.position.set(Math.sign(x) * shopLamp.x, shopLamp.y, shopLamp.z)
-      else light.position.set(x, 2.8, z)
-      light.diffuse = Color3.FromHexString(market ? '#ffbe63' : '#' + color)
-      light.intensity = market ? 1.65 : 1.05
+      light.position.set(i ? shopLamp.x : -shopLamp.x, shopLamp.y, shopLamp.z)
+      light.diffuse = Color3.FromHexString('#' + colors[i])
+      light.intensity = 1.65
     }
   }
-  function setRuins(ruins?: Point) {
-    for (const { tile, debris } of tiles) {
+  function showDistricts(player: Point, width: number, height: number, ruins?: Point) {
+    for (const { tile, shops, debris } of tiles) {
+      const visible = Math.abs(tile.position.x - player.x) <= (width + districtSize) / 2 + 2 &&
+        Math.abs(tile.position.z - player.z) <= (height + districtSize) / 2 + 4
       const destroyed = !!ruins && insideZone(tile.position, ruins)
-      tile.setEnabled(!destroyed)
-      debris.setEnabled(destroyed)
+      if (visible && !destroyed) shops.scaling.y = Math.max(0.1, Math.min(1, (tile.position.z + 8.25 - player.z) / 1.25))
+      tile.setEnabled(visible && !destroyed)
+      debris.setEnabled(visible && destroyed)
     }
   }
-  return { land, positionLights, setRuins, shops }
+  return { land, positionLights, showDistricts }
 }
 function material(color: string, alpha = 1) {
   const m = new StandardMaterial('glow')
@@ -467,7 +332,7 @@ export function renderer(canvas: HTMLCanvasElement) {
   const rim = new DirectionalLight('rim', v(-0.5, -0.25, -0.8), scene)
   rim.diffuse = new Color3(0.55, 0.62, 1)
   rim.intensity = 0.43
-  const { land: map, positionLights, setRuins, shops } = street()
+  const { land: map, positionLights, showDistricts } = street()
   const seal = node()
   const alarm = material('ff392d', 0.45)
   for (const side of [-1, 1]) {
@@ -695,10 +560,9 @@ export function renderer(canvas: HTMLCanvasElement) {
       return m
     }
     if (g) {
-      setRuins(g.escape?.escaped ? g.escape.old.ruins : g.ruins)
+      showDistricts(g.player, span * ratio, span / 0.94, g.escape?.escaped ? g.escape.old.ruins : g.ruins)
       const local = districts.find((d) =>
         Math.abs(d.x - g.player.x) <= districtSize / 2 && Math.abs(d.z - g.player.z) <= districtSize / 2)!
-      shops.scaling.y = Math.max(0.1, Math.min(1, (8.25 - g.player.z) / 1.25))
       positionLights(local)
       g.onScreen = (p) => {
         const q = project(p, g)
