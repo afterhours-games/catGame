@@ -12,9 +12,9 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { v, node, ball, drum, tube, box, bake, makeCat, makeEnemy, makeWeapon } from './models.ts'
 import { boundary, districts, districtSize, layouts, ray, clear, insideZone, ruinsDistance, type Point } from './world.ts'
 import type { Game, Outfit, Enemy } from './game.ts'
+import { clawMarks, nightMarket, shopLamp } from './night.ts'
 
-function district(layout: number) {
-  const land = node()
+function pavement(land: ReturnType<typeof node>, layout: number) {
   for (let i = -9; i < 9; i++)
     for (let j = -9; j < 9; j++) {
       const shop = layout === 0 && i >= -3 && i < 3 && j >= 4 && j < 8
@@ -63,9 +63,15 @@ function district(layout: number) {
       z = Math.cos(i * 91.03) * 16.7
     box(land, x, 0.017, z, 0.046, 0.01, 0.139, i % 2 ? '91646c' : '938288').rotation.y = i
   }
+}
+
+function district(layout: number, opening = false) {
+  const land = node()
+  if (!opening) pavement(land, layout)
   for (const b of layouts[layout]) {
     const { x, z, w, d, kind } = b
-    box(land, x, 0.02, z, w + 0.38, 0.055, d + 0.38, '292b47')
+    if (opening && b.action < 0) continue
+    box(land, x, 0.02, z, w + 0.38, 0.055, d + 0.38, opening ? '0c1825' : '292b47')
     if (kind === 'car') {
       const car = node(land, x, 0, z)
       car.rotation.y = d > w ? Math.PI / 2 : 0
@@ -124,6 +130,11 @@ function district(layout: number) {
     }
     if (kind === 'tunnel') box(land, x, 0.48, z, 1.7, 0.96, d + 0.02, '242138')
   }
+  if (!opening) streetLights(land)
+  bake(land)
+  return land
+}
+function streetLights(land: ReturnType<typeof node>) {
   for (let i = 0; i < 12; i++) {
     const x = i % 2 ? 16.5 : -16.5,
       z = Math.floor(i / 2) * 6 - 15
@@ -142,8 +153,6 @@ function district(layout: number) {
         ['514b63', '655263', '895e63', 'b7755c'][j],
       )
   }
-  bake(land)
-  return land
 }
 function wreckage() {
   const rubble = node()
@@ -163,9 +172,12 @@ function street() {
   box(land, 0, -0.18, 0, size, 0.3, size, '1a1b38')
   // Clones share the baked geometry. Babylon culls off-camera blocks.
   const templates = layouts.map((_, i) => district(i))
+  const opening = district(0, true)
+  opening.parent = land
+  const shops = nightMarket(opening)
   const rubble = wreckage()
   const tiles = districts.map(({ x, z, layout, mirror }) => {
-    const tile = templates[layout].clone('district', land)!
+    const tile = x === 0 && z === 0 ? opening : templates[layout].clone('district', land)!
     tile.position.set(x, 0, z)
     tile.scaling.x = mirror
     const debris = rubble.clone('ruins', land)!
@@ -203,19 +215,36 @@ function street() {
   }
   row.dispose()
   const lighting = node(land)
-  const lights = [
+  const lights: [number, number, string][] = [
     [-3.2, 7.4, 'ff9166'],
     [3.2, 7.4, 'ffc082'],
     [-10, -7, 'ff92c6'],
     [10, -6, '57ccff'],
     [0, -16, '5dffd6'],
   ]
-  for (const [x, z, color] of lights as [number, number, string][]) {
+  const sources = lights.map(([x, z, color]) => {
     const light = new PointLight('streetlight', v(x, 2.8, z))
     light.diffuse = Color3.FromHexString('#' + color)
     light.intensity = 1.05
     light.range = 7.8
     light.parent = lighting
+    return light
+  })
+  let activeDistrict: Point | undefined
+  function positionLights(local: (typeof districts)[number]) {
+    if (activeDistrict === local) return
+    activeDistrict = local
+    lighting.position.set(local.x, 0, local.z)
+    lighting.scaling.x = local.mirror
+    const market = local.x === 0 && local.z === 0
+    for (const i of [0, 1]) {
+      const light = sources[i]
+      const [x, z, color] = lights[i]
+      if (market) light.position.set(Math.sign(x) * shopLamp.x, shopLamp.y, shopLamp.z)
+      else light.position.set(x, 2.8, z)
+      light.diffuse = Color3.FromHexString(market ? '#ffbe63' : '#' + color)
+      light.intensity = market ? 1.65 : 1.05
+    }
   }
   function setRuins(ruins?: Point) {
     for (const { tile, debris } of tiles) {
@@ -224,7 +253,7 @@ function street() {
       debris.setEnabled(destroyed)
     }
   }
-  return { land, lighting, setRuins }
+  return { land, positionLights, setRuins, shops }
 }
 function material(color: string, alpha = 1) {
   const m = new StandardMaterial('glow')
@@ -238,38 +267,6 @@ function ring(size: number, color: string, thickness = 0.055) {
   const m = CreateTorus('marker', { diameter: size, thickness, tessellation: 48 })
   m.material = material(color)
   return m
-}
-function clawMarks() {
-  const root = node()
-  const glow = material('ff8548', 0.55)
-  const core = material('fffee7')
-  for (const layer of [glow, core]) {
-    const mesh = new Mesh('claw streaks')
-    mesh.renderingGroupId = 1
-    mesh.alphaIndex = layer === glow ? 0 : 1
-    mesh.parent = root
-    mesh.material = layer
-    const data = new VertexData()
-    const positions: number[] = [], indices: number[] = []
-    for (const mark of [-1, 0, 1]) {
-      const length = mark === 0 ? 1.18 : 1
-      for (let i = 0; i <= 24; i++) {
-        const t = i / 24
-        const curve = Math.sin(t * Math.PI)
-        const x = (1 - 2 * t) * length + mark * 0.12
-        const z = 1.32 + mark * 0.32 + curve * 0.32 + (0.5 - t) * 0.62
-        const width = curve * (layer === glow ? 0.153 : 0.078)
-        const y = 1.25 - t * 0.64 + (layer === core ? 0.025 : 0)
-        const n = positions.length / 3
-        positions.push(x, y, z - width, x, y, z + width)
-        if (i) indices.push(n - 2, n - 1, n, n, n - 1, n + 1)
-      }
-    }
-    data.positions = positions
-    data.indices = indices
-    data.applyToMesh(mesh)
-  }
-  return { root, glow, core }
 }
 function barricades() {
   const sides = Array.from({ length: 4 }, (_, i) => {
@@ -470,7 +467,7 @@ export function renderer(canvas: HTMLCanvasElement) {
   const rim = new DirectionalLight('rim', v(-0.5, -0.25, -0.8), scene)
   rim.diffuse = new Color3(0.55, 0.62, 1)
   rim.intensity = 0.43
-  const { land: map, lighting, setRuins } = street()
+  const { land: map, positionLights, setRuins, shops } = street()
   const seal = node()
   const alarm = material('ff392d', 0.45)
   for (const side of [-1, 1]) {
@@ -701,8 +698,8 @@ export function renderer(canvas: HTMLCanvasElement) {
       setRuins(g.escape?.escaped ? g.escape.old.ruins : g.ruins)
       const local = districts.find((d) =>
         Math.abs(d.x - g.player.x) <= districtSize / 2 && Math.abs(d.z - g.player.z) <= districtSize / 2)!
-      lighting.position.set(local.x, 0, local.z)
-      lighting.scaling.x = local.mirror
+      shops.scaling.y = Math.max(0.1, Math.min(1, (8.25 - g.player.z) / 1.25))
+      positionLights(local)
       g.onScreen = (p) => {
         const q = project(p, g)
         return q.x > 0.015 && q.x < 0.985 && q.y > 0.06 && q.y < 0.99
@@ -794,9 +791,8 @@ export function renderer(canvas: HTMLCanvasElement) {
         marks.root.position.set(x, 0, z)
         marks.root.rotation.y = face + side * (0.32 - 0.7 * t)
         marks.root.scaling.set(side * size * Math.min(1, 0.4 + 3 * t), 1, size)
-        marks.core.alpha = Math.min(0.99, (1 - t) * 2)
-        marks.glow.alpha = marks.core.alpha * 0.64
-        marks.glow.emissiveColor.set(1, strong ? 0.22 : 0.49, strong ? 0.51 : 0.14)
+        marks.material.alpha = Math.min(1, (1 - t) * 2.6)
+        marks.material.emissiveColor.set(1, strong ? 0.56 : 1, 1)
       } else if (g.swing && g.weaponSwing < 0) {
         slash.setEnabled(true)
         const r = (1 - g.swing / 0.28) * g.arc * 0.5
