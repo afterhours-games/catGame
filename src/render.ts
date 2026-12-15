@@ -10,7 +10,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { v, node, ball, drum, tube, box, bake, makeCat, makeEnemy, makeWeapon } from './models.ts'
-import { boundary, districts, districtSize, layouts, halfAngle, ray, clear, type Point } from './world.ts'
+import { boundary, districts, districtSize, layouts, ray, clear, type Point } from './world.ts'
 import type { Game, Outfit, Enemy } from './game.ts'
 
 function district(layout: number) {
@@ -320,7 +320,8 @@ function meleeTrails() {
     effect.position.set(g.player.x + Math.sin(g.strikeAngle) * distance, 0,
       g.player.z + Math.cos(g.strikeAngle) * distance)
     effect.rotation.y = g.strikeAngle + (effect === wand ? 0.42 - progress * 0.84 : 0)
-    effect.scaling.setAll(0.62 + 0.48 * Math.sin(progress * Math.PI / 2))
+    const scale = 0.62 + 0.48 * Math.sin(progress * Math.PI / 2)
+    effect.scaling.setAll(effect === wand ? scale * g.reachScale : scale)
     pink.alpha = blue.alpha = shine.alpha = Math.min(1, (1 - progress) * 2)
   }
 }
@@ -368,6 +369,34 @@ function canSplash() {
   }
   return root
 }
+function experienceGem() {
+  const root = node()
+  const crystal = new Mesh('xp crystal')
+  crystal.parent = root
+  const data = new VertexData()
+  const positions: number[] = [], colors: number[] = [], indices: number[] = []
+  const facets = ['f3c9ff', 'c082ff', '9352ef', 'eb9cff', 'b16bff', '8245ed']
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3, b = (i + 1) * Math.PI / 3
+    const face = Color3.FromHexString('#' + facets[i])
+    positions.push(0, 0.46, 0, 0.3 * Math.cos(a), 0, 0.3 * Math.sin(a),
+      0.3 * Math.cos(b), 0, 0.3 * Math.sin(b), 0, -0.46, 0)
+    colors.push(1, 1, 1, 1, ...face.asArray(), 1, ...face.asArray(), 1, 0.42, 0.15, 1, 1)
+    const n = i * 4
+    indices.push(n, n + 1, n + 2, n + 3, n + 2, n + 1)
+  }
+  data.positions = positions
+  data.indices = indices
+  data.colors = colors
+  data.applyToMesh(crystal)
+  crystal.material = material('ffffff')
+  crystal.rotation.z = 0.48
+  const halo = ring(0.77, 'd098ff', 0.045)
+  halo.parent = root
+  halo.position.y = -0.28
+  root.setEnabled(false)
+  return root
+}
 function prop(kind: number) {
   const n = node()
   if (kind === -1) {
@@ -412,6 +441,7 @@ export function renderer(canvas: HTMLCanvasElement) {
   const carried = [0, 1, 2].map(makeWeapon)
   const splash = canSplash()
   const sparks = hitSparks()
+  const gemModel = experienceGem()
   splash.setEnabled(false)
   const portal = ring(3.4, '62ffdb', 0.14)
   const marker = ring(1.36, 'ffdc47', 0.072)
@@ -468,7 +498,7 @@ export function renderer(canvas: HTMLCanvasElement) {
     sun.intensity = g ? 0.42 : 0.53
     if (width !== canvas.clientWidth || height !== canvas.clientHeight) resize()
     span = g
-      ? Math.max(20, 13 / ratio)
+      ? Math.max(20, 13 / ratio) * (1 + 0.07 * g.ranks.vision)
       : single
         ? mobile
           ? Math.max(9.8, 4.5 / ratio)
@@ -598,6 +628,7 @@ export function renderer(canvas: HTMLCanvasElement) {
         else if (kind === 4) makeWeapon(2).parent = n
         else if (kind === 6) splash.clone('splash', n)!.setEnabled(true)
         else if (kind === 7) sparks.clone('sparks', n)!.setEnabled(true)
+        else if (kind === 8) gemModel.clone('xp', n)!.setEnabled(true)
         else ball(n, 0, 0, 0, 1, 1, 1, kind === 3 ? 'ceff36' : 'd1fff0')
         items.set(p, n)
       }
@@ -617,9 +648,9 @@ export function renderer(canvas: HTMLCanvasElement) {
       }
       sector.position.set(g.player.x, 0.065, g.player.z)
       for (let i = 0; i <= steps; i++) {
-        const a = g.face + halfAngle * ((2 * i) / steps - 1)
+        const a = g.face + g.sightAngle * ((2 * i) / steps - 1)
         const dx = Math.sin(a), dz = Math.cos(a)
-        const length = Math.min(ray(g.player, a),
+        const length = Math.min(ray(g.player, a, g.sightRange),
           (g.zone.x - Math.sign(dx) * g.player.x) / Math.abs(dx),
           (g.zone.z - Math.sign(dz) * g.player.z) / Math.abs(dz))
         positions[3 * i + 3] = Math.sin(a) * length
@@ -650,6 +681,15 @@ export function renderer(canvas: HTMLCanvasElement) {
           show(c, -1, 0.12 + 0.065 * Math.sin(now * 4))
       }
       for (const d of g.drops) show(d, d.weapon, 0.13)
+      for (const gem of g.gems) {
+        if (!g.onScreen(gem)) continue
+        const age = g.time - gem.born
+        const bounce = Math.sin(Math.min(1, age / 0.3) * Math.PI)
+        const level = 0.63 + bounce * 0.7 + Math.sin(age * 5) * 0.09
+        const item = show(gem, 8, level, 1 + 0.09 * (gem.value - 1))
+        item.rotation.y = age * 3
+        item.rotation.x = -0.6
+      }
       for (const s of g.shots) {
         if (!clear(g.player, s)) continue
         if (s.hostile) show(s, 3, 0.63, 0.47)
@@ -686,7 +726,7 @@ export function renderer(canvas: HTMLCanvasElement) {
       if (g.swing && g.scratch) {
         const { x, z, side, face, strong } = g.scratch
         const t = 1 - g.swing / 0.28
-        const size = (strong ? 1.22 : 1) * (0.86 + 0.2 * t)
+        const size = (strong ? 1.22 : 1) * (0.86 + 0.2 * t) * g.reachScale
         marks.root.setEnabled(true)
         marks.root.position.set(x, 0, z)
         marks.root.rotation.y = face + side * (0.32 - 0.7 * t)

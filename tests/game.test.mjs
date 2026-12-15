@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Game, waves } from '../src/game.ts'
+import { Game, waves, upgrades } from '../src/game.ts'
 import { point, dist, angle, waypoint, exit, exits, blocks, blocked, supplies, clear, insideZone } from '../src/world.ts'
 import { initial, settle } from '../src/save.ts'
 
@@ -109,6 +109,84 @@ test('前爪交替抓擊，爪痕保留出手時的方向', () => {
   assert.equal(g.scratch.side, -first.side)
   assert.ok(g.scratch.strong)
 })
+test('陰影中的殭屍能從背後攻擊，牆壁與翻滾仍能擋下傷害', () => {
+  for (const action of ['stay', 'wall', 'roll']) {
+    const g = blank()
+    const e = g.spawn(0, false, point(0, 2))
+    assert.equal(g.visible(e), false)
+    run(g, 0.5)
+    assert.ok(e.wind)
+    if (action === 'wall') {
+      g.player = point(3, 7.3)
+      Object.assign(e, point(3, 8.7))
+      assert.equal(clear(e, g.player), false)
+    }
+    if (action === 'roll') g.press('roll')
+    run(g, 0.25)
+    assert.equal(g.hp, action === 'stay' ? 90 : 100)
+  }
+})
+test('經驗晶石掉落、隔牆阻擋、連續升級與選擇時暫停', () => {
+  const g = blank()
+  g.player = point(3, 7.3)
+  for (const kind of [0, 2, 3]) {
+    const enemy = g.spawn(kind, false, point(3, 8.7))
+    g.damage(enemy, 999, 0)
+    g.damage(enemy, 999, 0)
+  }
+  run(g, 1)
+  assert.equal(g.gems.length, 3)
+  assert.equal(g.xp, 0)
+  g.player = point(3, 9)
+  run(g, 0.2)
+  assert.equal(g.level, 2)
+  assert.equal(g.gems.length, 0)
+  assert.equal(new Set(g.choices).size, 3)
+  const time = g.time
+  g.press('roll')
+  run(g, 1)
+  assert.equal(g.roll, 0)
+  assert.equal(g.time, time)
+  g.chooseUpgrade(9)
+  assert.equal(g.choices.length, 3)
+  const first = g.choices[0].key
+  g.chooseUpgrade(0)
+  assert.equal(g.ranks[first], 1)
+  assert.equal(g.level, 3)
+  assert.equal(g.choices.length, 3)
+  g.chooseUpgrade(2)
+  assert.equal(g.xp, 2)
+  assert.equal(g.choices.length, 0)
+  run(g, 0.2)
+  assert.ok(g.time > time)
+})
+test('六種升級影響視野、步速、防禦、攻擊、飽食與近戰距離', () => {
+  const g = blank()
+  const anglePoint = point(3, 5)
+  assert.equal(g.visible(anglePoint), false)
+  for (const upgrade of upgrades) {
+    g.choices = [upgrade]
+    g.chooseUpgrade(0)
+  }
+  assert.ok(g.visible(anglePoint))
+  assert.equal(g.sightRange, 10)
+  g.hurt(10)
+  assert.equal(g.hp, 91)
+  g.stick = point(1, 0)
+  run(g, 1)
+  assert.ok(Math.abs(g.player.x - 4.35 * 1.1) < 0.001)
+  assert.ok(Math.abs(g.food - 98.98) < 0.001)
+  g.player = point(0, 3)
+  g.face = 0
+  const e = g.spawn(0, false, point(0, 5.35))
+  g.press('claw')
+  g.release('claw')
+  assert.equal(e.hp, 16)
+  for (const weapon of [0, 1, 2]) {
+    g.weapon = weapon
+    assert.equal(g.attackRange, [3.1 * 1.2, 3.5 * 1.2, 9][weapon])
+  }
+})
 test('視野、轉向、門框、遮擋與近戰', () => {
   const g = blank()
   assert.ok(g.visible(point(0, 10)))
@@ -117,7 +195,7 @@ test('視野、轉向、門框、遮擋與近戰', () => {
   assert.ok(!g.visible(point(0, 2)))
   const e = g.spawn(0, false, point(0, 2))
   run(g, 0.85)
-  assert.equal(g.hp, 100)
+  assert.equal(g.hp, 90)
   g.face = Math.PI
   g.tick(0.01)
   assert.equal(g.lock, e)
@@ -235,6 +313,12 @@ for (let id = 0; id < 3; id++)
     const g = new Game(id, seeded())
     let goal
     while (!g.outcome) {
+      if (g.choices.length) {
+        const priority = ['defense', 'power', 'reach', 'speed', 'vision', 'satiety']
+        const pick = priority.find((key) => g.choices.some((choice) => choice.key === key))
+        g.chooseUpgrade(g.choices.findIndex((choice) => choice.key === pick))
+        continue
+      }
       const p = g.player
       const nearest = (list) => list.slice().sort((a, b) => dist(a, p) - dist(b, p))[0]
       const threat = nearest(g.enemies.filter((e) => clear(e, p)))
@@ -267,5 +351,6 @@ for (let id = 0; id < 3; id++)
       }),
     )
     assert.ok(g.time >= 272 - 1e-6 && g.time <= 300)
+    assert.ok(g.level > 1)
     assert.ok(g.taken >= 3 && g.kills >= 22)
   })

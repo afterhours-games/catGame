@@ -1,5 +1,7 @@
 import './style.css'
 import {
+  Eye,
+  MoveHorizontal,
   PawPrint,
   Volume2,
   VolumeX,
@@ -39,6 +41,8 @@ const canvas = document.querySelector('canvas')!
 const view = renderer(canvas)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const icons = {
+  Eye,
+  MoveHorizontal,
   PawPrint,
   Volume2,
   VolumeX,
@@ -169,7 +173,8 @@ function wardrobe() {
 }
 const instructions = `<p>每清完一波屍潮就開放下一區，殭屍也會越來越強。最後 30 秒跟著綠色箭頭到街口，守住光圈 2 秒。</p>
 <p>小地圖上方為北，白箭頭是你。綠罐補充飽食度，黃菱形是武器，藍旗指向最近的撤離點。橘線外的區域尚未開放。</p>
-<p>轉身照亮殭屍，牆壁會擋住視線。紅箭頭警告遠攻，翻滾躲開！</p>
+<p>陰影中的殭屍也會攻擊。轉身照亮敵人，看到紅箭頭就翻滾躲開遠攻。</p>
+<p>靠近殭屍掉落的紫色晶石就能吸收經驗。每次升級選一項強化，效果可疊加，持續到本局結束。</p>
 <ul><li>移動轉向 <b>搖桿 ／ WASD</b></li><li>抓擊・長按蓄力 <b>爪印 ／ 左鍵或 J</b></li><li>技能・長按低吼 <b>閃電 ／ Q</b></li><li>翻滾 <b>風 ／ 空白鍵</b></li><li>拾取・穿越地形 <b>靠近點按 ／ E</b></li></ul><p>拾取武器後，按原本的抓擊鍵就能使用武器。</p>`
 function help() {
   draw(
@@ -188,7 +193,8 @@ function start() {
     `<button data-key="${code}" id="${code}" aria-label="${text}">${icon(symbol)}<small></small></button>`
   draw(`<div id="wave-flash" hidden></div>
     <div class="stats">
-    <div class="bars"><div>${icon('heart')}<meter min="0" max="100" id="life"></meter></div><div>${icon('fish')}<meter min="0" max="100" id="food"></meter></div></div>
+    <div class="bars"><div>${icon('heart')}<meter min="0" max="100" id="life"></meter></div><div>${icon('fish')}<meter min="0" max="100" id="food"></meter></div>
+      <div class="experience"><b id="level"></b><meter id="xp" aria-label="升級經驗"></meter><span id="progress"></span></div></div>
     <div id="hunger" role="alert" hidden>${icon('fish')}<span>飽食度 <b aria-hidden="true"></b><strong>快去找罐頭！</strong></span></div>
     <div class="objective"><strong id="timer">5:00</strong><span id="task"></span></div>
     ${btn('pause', icon('pause'), 'round', '暫停')}</div>
@@ -201,8 +207,37 @@ function start() {
   notice('找綠色罐頭補充飽食度')
   hud(game)
 }
+function showUpgrades(g: Game) {
+  clearInput()
+  hud(g)
+  byId('overlay').innerHTML = `<dialog class="panel upgrades" aria-labelledby="upgrade-title">
+    <h2 id="upgrade-title">${icon('star')} 升到 Lv.${g.level}</h2>
+    <p>選擇一項本局強化</p>
+    ${g.choices.map((choice, i) => btn('upgrade' + i,
+      `<span>${icon(choice.icon)}</span>
+       <div>${choice.name}<em>Lv.${g.ranks[choice.key] + 1}</em><small>${choice.desc}</small></div>
+       <kbd>${i + 1}</kbd>`, 'upgrade ' + choice.key)).join('')}
+  </dialog>`
+  createIcons({ icons })
+  const dialog = ui.querySelector('dialog')!
+  dialog.oncancel = (event) => event.preventDefault()
+  dialog.showModal()
+}
+function pickUpgrade(index: number) {
+  if (!game?.choices[index]) return
+  const choice = game.choices[index]
+  game.chooseUpgrade(index)
+  ui.querySelector('dialog')?.close()
+  if (game.choices.length) showUpgrades(game)
+  else {
+    byId('overlay').innerHTML = ''
+    notice(choice.name + ' Lv.' + game.ranks[choice.key])
+    previous = performance.now()
+    hud(game)
+  }
+}
 function pause() {
-  if (!game || paused || game.outcome) return
+  if (!game || paused || game.outcome || game.choices.length) return
   paused = true
   syncAudio()
   clearInput()
@@ -215,7 +250,7 @@ function result(g: Game) {
   fresh = settle(data, g)
   commit()
   sound(g.outcome === '成功撤離' ? 'win' : 'lose')
-  draw(`<div class="veil"><section class="panel results"><h2>${g.outcome}</h2>
+  draw(`<div class="veil"><section class="panel results"><h2>${g.outcome} · Lv.${g.level}</h2>
     <div class="numbers"><span>時間<b>${clock(g.time)}</b></span><span>擊倒<b>${g.kills}</b></span><span>罐頭<b>${g.taken}</b></span></div>
     ${score()}<h3>服裝挑戰</h3>
     ${outfits.map((n, i) => `<div class="challenge">${icon(data.unlocked[i] ? 'check' : 'lock-keyhole')} ${n} <b>${fresh[i] ? '新解鎖！' : data.unlocked[i] ? '已解鎖' : ['撤離 0/1', data.food + '/6 罐', g.used.size + '/2 種武器', g.feats.size + '/3 地形＋撤離'][i]}</b></div>`).join('')}
@@ -227,6 +262,11 @@ function hud(g: Game) {
   drawMinimap(byId('minimap') as HTMLCanvasElement, g)
   ;(byId('life') as HTMLMeterElement).value = g.hp
   ;(byId('food') as HTMLMeterElement).value = g.food
+  byId('level').textContent = 'Lv.' + g.level
+  const xp = byId('xp') as HTMLMeterElement
+  xp.max = g.xpNeeded
+  xp.value = g.xp
+  byId('progress').textContent = g.xp + '/' + g.xpNeeded
   const hunger = byId('hunger')
   if (g.food < 25 && hunger.hidden) sound('hungry')
   hunger.hidden = g.food >= 25
@@ -328,6 +368,7 @@ ui.addEventListener('click', (e) => {
   const cmd = button?.dataset.cmd
   if (!cmd) return
   if (!audio && window.AudioContext) audio = new Soundtrack()
+  if (cmd.startsWith('upgrade')) pickUpgrade(Number(cmd.slice(7)))
   if (cmd === 'start') start()
   if (cmd === 'help') help()
   if (cmd === 'pause') pause()
@@ -370,7 +411,7 @@ function clearInput() {
   const dot = byId('stick')?.querySelector('b')
   if (dot) dot.style.transform = ''
 }
-const playing = () => game && !game.outcome && !paused
+const playing = () => game && !game.outcome && !game.choices.length && !paused
 const actions: Record<string, string> = {
   Space: 'roll',
   KeyQ: 'skill',
@@ -387,6 +428,10 @@ function keyboard() {
 }
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return
+  if (game?.choices.length) {
+    if (['1', '2', '3'].includes(e.key)) pickUpgrade(Number(e.key) - 1)
+    return
+  }
   if (e.code === 'Escape' && game) {
     if (paused) {
       paused = false
@@ -471,19 +516,20 @@ view.engine.runRenderLoop(() => {
   previous = now
   if (audio) audio.mode = !game || game.outcome ? 'menu' : game.left ? 'wave' : 'play'
   if (game && playing()) {
-    while (dt > 0) {
+    while (dt > 0 && !game.choices.length) {
       const step = Math.min(dt, 1 / 60)
       game.tick(step)
       dt -= step
     }
     if (game.outcome) result(game)
+    else if (game.choices.length) showUpgrades(game)
     else if (now - lastHud > 60) {
       hud(game)
       lastHud = now
     }
   }
   if (now > toastUntil && byId('notice').textContent) byId('notice').textContent = ''
-  if (!paused) view.render(id, data.wear, closet, game)
+  if (!paused && !game?.choices.length) view.render(id, data.wear, closet, game)
 })
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
   navigator.serviceWorker.register('./sw.js').catch(() => notice('離線快取失敗，請連線後重開遊戲'))

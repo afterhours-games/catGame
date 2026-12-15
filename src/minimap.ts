@@ -1,5 +1,5 @@
 import type { Game } from './game.ts'
-import { blocks, halfAngle, insideZone, zones, type Point } from './world.ts'
+import { blocks, insideZone, zones, type Point } from './world.ts'
 
 // North stays up. The square spans 44 world units, slightly wider than one district.
 export function drawMinimap(canvas: HTMLCanvasElement, game: Game) {
@@ -29,7 +29,7 @@ export function drawMinimap(canvas: HTMLCanvasElement, game: Game) {
   ctx.beginPath()
   ctx.moveTo(radius, radius)
   const forward = game.face - Math.PI / 2
-  ctx.arc(radius, radius, 9, forward - halfAngle, forward + halfAngle)
+  ctx.arc(radius, radius, game.sightRange, forward - game.sightAngle, forward + game.sightAngle)
   ctx.fillStyle = '#fff2ad2b'
   ctx.fill()
   ctx.restore()

@@ -244,7 +244,7 @@ h2,
 .traits svg {
   color: var(--gold);
 }
-em {
+.traits em {
   width: 2px;
   height: 0.85em;
   background: #fff9;
@@ -346,6 +346,89 @@ em {
 .panel .row .glass {
   font-size: 16px;
   height: 54px;
+}
+.upgrades {
+  width: min(92vw, 430px);
+  padding: clamp(16px, 3vh, 28px);
+  color: #fff9ee;
+  text-align: center;
+  border-color: #a48be2;
+  background: radial-gradient(ellipse at 50% 0%, #533982, #211d43 60%);
+}
+.upgrades::backdrop {
+  background: #0b0924ae;
+  backdrop-filter: blur(5px);
+}
+.upgrades h2 {
+  margin-bottom: 0;
+}
+.upgrades h2 svg {
+  fill: var(--gold);
+  width: 1em;
+}
+.upgrades p {
+  margin: 4px 0 18px;
+  color: #e2d6ff;
+}
+.upgrade {
+  --accent: #c9a3ff;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  width: 100%;
+  padding: 14px 12px;
+  margin-top: 10px;
+  border: 1px solid #aeb1e261;
+  border-radius: 17px;
+  background: #ffffff0e;
+  text-align: left;
+  font-size: 18px;
+}
+.upgrade.speed { --accent: #85ebff; }
+.upgrade.defense { --accent: #82aaff; }
+.upgrade.power { --accent: #ff9f79; }
+.upgrade.satiety { --accent: #77edbd; }
+.upgrade.reach { --accent: #ffcf65; }
+.upgrade:hover, .upgrade:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #ffffff1c;
+}
+.upgrade span {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: #15132f;
+  height: 44px;
+  border-radius: 14px;
+}
+.upgrade em {
+  margin-left: 8px;
+  color: var(--accent);
+  font-size: 14px;
+  font-style: normal;
+}
+.upgrade small {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #dfdff6;
+}
+.upgrade kbd {
+  padding: 3px 7px;
+  border: 1px solid #ffffff45;
+  border-radius: 6px;
+  color: #e2d6ff;
+  font-size: 14px;
+}
+@media (pointer: coarse), (max-width: 430px) {
+  .upgrade kbd { display: none; }
+  .upgrade { grid-template-columns: 44px 1fr; }
+}
+@media (max-height: 480px) {
+  .upgrades { padding: 10px 16px; }
+  .upgrades p { margin: 0; }
+  .upgrade { padding: 6px 10px; margin-top: 5px; }
 }
 .wide {
   width: 100%;
@@ -530,6 +613,20 @@ h3 {
 }
 .bars div + div {
   color: #6ef4b9;
+}
+.bars .experience {
+  font: 800 11px/1.4 system-ui;
+  color: #d4b3ff;
+  gap: 4px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+#xp {
+  width: 0;
+  flex: 1;
+}
+#xp::-webkit-meter-optimum-value {
+  background: #c18fff;
 }
 meter {
   width: clamp(62px, 13vw, 170px);

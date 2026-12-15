@@ -1,4 +1,5 @@
 export type Sound =
+  | 'gem' | 'level'
   | 'hungry' | 'impact' | 'crush'
   | 'tap' | 'scratch' | 'heavy' | 'swish' | 'roll' | 'dash' | 'throw' | 'smash'
   | 'roar' | 'defeat' | 'hurt' | 'charge' | 'eat' | 'equip' | 'wave' | 'win' | 'lose'
@@ -107,6 +108,8 @@ export class Soundtrack {
     switch (cue) {
       case 'tap': return this.tone(t, 660, 0.1, 0.09, 'sine', 420)
       case 'hungry': return chime(81, 74, 81, 74)
+      case 'gem': return chime(83, 90)
+      case 'level': return chime(69, 74, 78, 81, 86)
       case 'impact':
       case 'crush': {
         const heavy = cue === 'crush'
