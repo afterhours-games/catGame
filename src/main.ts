@@ -29,7 +29,7 @@ import {
   Target,
   createIcons,
 } from 'lucide'
-import { Game, cats, clock, outfits, tasks, weapons, waves } from './game.ts'
+import { Game, cats, clock, outfits, tasks, weapons, waves, zombies } from './game.ts'
 import { point, angle, dist, shortcuts, blocks, insideZone, zones, type Point } from './world.ts'
 import { drawMinimap } from './minimap.ts'
 import { Soundtrack, type Sound } from './audio.ts'
@@ -171,8 +171,8 @@ function wardrobe() {
     <h3>頭套</h3>${options('hat')}<h3>全身衣服</h3>${options('suit')}
     ${btn('home', '完成換裝', 'primary wide')}</section>`)
 }
-const instructions = `<p>每清完一波屍潮就開放下一區，殭屍也會越來越強。最後 30 秒跟著綠色箭頭到街口，守住光圈 2 秒。</p>
-<p>小地圖上方為北，白箭頭是你。綠罐補充飽食度，黃菱形是武器，藍旗指向最近的撤離點。橘線外的區域尚未開放。</p>
+const instructions = `<p>清完每波屍潮後，<b>5 秒內跑進藍色傳送圈</b>或直接跨進新區。舊區會爆炸，進入新區後無法回頭。最後 30 秒跟著綠色箭頭到街口，守住光圈 2 秒。</p>
+<p>小地圖上方為北，白箭頭是你。綠罐補飽食度，粉紅十字回復 35 點生命，黃菱形是武器，藍旗指向撤離點。橘線外尚未開放，深紅區已封鎖。</p>
 <p>陰影中的殭屍也會攻擊。轉身照亮敵人，看到紅箭頭就翻滾躲開遠攻。</p>
 <p>靠近殭屍掉落的紫色晶石就能吸收經驗。每次升級選一項強化，效果可疊加，持續到本局結束。</p>
 <ul><li>移動轉向 <b>搖桿 ／ WASD</b></li><li>抓擊・長按蓄力 <b>爪印 ／ 左鍵或 J</b></li><li>技能・長按低吼 <b>閃電 ／ Q</b></li><li>翻滾 <b>風 ／ 空白鍵</b></li><li>拾取・穿越地形 <b>靠近點按 ／ E</b></li></ul><p>拾取武器後，按原本的抓擊鍵就能使用武器。</p>`
@@ -191,7 +191,8 @@ function start() {
   document.body.className = 'playing'
   const key = (code: string, symbol: string, text: string) =>
     `<button data-key="${code}" id="${code}" aria-label="${text}">${icon(symbol)}<small></small></button>`
-  draw(`<div id="wave-flash" hidden></div>
+  draw(`<div id="wave-flash" hidden></div><div id="blast" hidden></div>
+    <div id="escape" hidden><b></b><span></span></div>
     <div class="stats">
     <div class="bars"><div>${icon('heart')}<meter min="0" max="100" id="life"></meter></div><div>${icon('fish')}<meter min="0" max="100" id="food"></meter></div>
       <div class="experience"><b id="level"></b><meter id="xp" aria-label="升級經驗"></meter><span id="progress"></span></div></div>
@@ -212,7 +213,7 @@ function showUpgrades(g: Game) {
   hud(g)
   byId('overlay').innerHTML = `<dialog class="panel upgrades" aria-labelledby="upgrade-title">
     <h2 id="upgrade-title">${icon('star')} 升到 Lv.${g.level}</h2>
-    <p>選擇一項本局強化</p>
+    <p>請先停止連點，準備選擇強化</p>
     ${g.choices.map((choice, i) => btn('upgrade' + i,
       `<span>${icon(choice.icon)}</span>
        <div>${choice.name}<em>Lv.${g.ranks[choice.key] + 1}</em><small>${choice.desc}</small></div>
@@ -221,10 +222,28 @@ function showUpgrades(g: Game) {
   createIcons({ icons })
   const dialog = ui.querySelector('dialog')!
   dialog.oncancel = (event) => event.preventDefault()
+  const buttons = dialog.querySelectorAll('button')
+  buttons.forEach(button => button.disabled = true)
+  // Ignore clicks already in flight and wait for rapid attack taps to stop.
+  let readyAt = performance.now() + 750
+  dialog.onpointerdown = () => {
+    if (buttons[0].disabled) readyAt = Math.max(readyAt, performance.now() + 400)
+  }
+  function unlock() {
+    if (!dialog.open) return
+    const remaining = readyAt - performance.now()
+    if (remaining > 0) {
+      window.setTimeout(unlock, remaining)
+      return
+    }
+    buttons.forEach(button => button.disabled = false)
+    dialog.querySelector('p')!.textContent = '選擇一項本局強化'
+  }
   dialog.showModal()
+  window.setTimeout(unlock, 750)
 }
 function pickUpgrade(index: number) {
-  if (!game?.choices[index]) return
+  if (!game?.choices[index] || ui.querySelector('.upgrade:disabled')) return
   const choice = game.choices[index]
   game.chooseUpgrade(index)
   ui.querySelector('dialog')?.close()
@@ -250,7 +269,8 @@ function result(g: Game) {
   fresh = settle(data, g)
   commit()
   sound(g.outcome === '成功撤離' ? 'win' : 'lose')
-  draw(`<div class="veil"><section class="panel results"><h2>${g.outcome} · Lv.${g.level}</h2>
+  draw(`${g.outcome === '舊區爆炸' ? '<div id="blast"></div>' : ''}
+    <div class="veil"><section class="panel results"><h2>${g.outcome} · Lv.${g.level}</h2>
     <div class="numbers"><span>時間<b>${clock(g.time)}</b></span><span>擊倒<b>${g.kills}</b></span><span>罐頭<b>${g.taken}</b></span></div>
     ${score()}<h3>服裝挑戰</h3>
     ${outfits.map((n, i) => `<div class="challenge">${icon(data.unlocked[i] ? 'check' : 'lock-keyhole')} ${n} <b>${fresh[i] ? '新解鎖！' : data.unlocked[i] ? '已解鎖' : ['撤離 0/1', data.food + '/6 罐', g.used.size + '/2 種武器', g.feats.size + '/3 地形＋撤離'][i]}</b></div>`).join('')}
@@ -273,16 +293,22 @@ function hud(g: Game) {
   if (!hunger.hidden) hunger.querySelector('b')!.textContent = Math.floor(g.food) + '%'
   byId('food').parentElement!.classList.toggle('low', !hunger.hidden)
   byId('wave-flash').hidden = g.time - g.waveStarted >= 2.7 || g.cleared === g.wave
+  byId('blast').hidden = g.time - g.blastTime >= 0.85
+  const escape = byId('escape')
+  escape.hidden = !g.escape
+  if (g.escape) {
+    escape.classList.toggle('safe', g.escape.escaped)
+    escape.querySelector('b')!.textContent = (Math.ceil((g.escape.deadline - g.time) * 10) / 10).toFixed(1) + ' 秒'
+    escape.querySelector('span')!.textContent = g.escape.escaped ? '已安全抵達' : '快進藍圈！舊區將爆炸'
+  }
   byId('timer').textContent = clock(Math.ceil(300 - g.time))
-  byId('task').textContent = g.open
-    ? g.hold
-      ? '撤離中 ' + Math.floor(g.hold * 50) + '%'
-      : '前往撤離點'
-    : g.left
-      ? '第 ' + g.wave + ' 波 · 剩 ' + g.left + ' 隻'
-      : g.wave < 3
-        ? '第 ' + (g.wave + 1) + ' 波 · ' + Math.max(0, Math.ceil(waves[g.wave].time - g.time)) + ' 秒後'
-        : '撤離倒數 ' + Math.ceil(270 - g.time) + ' 秒'
+  const task = byId('task')
+  if (g.escape) task.textContent = g.escape.escaped ? '舊區爆炸倒數' : '前往' + g.zone.name
+  else if (g.open) task.textContent = g.hold ? '撤離中 ' + Math.floor(g.hold * 50) + '%' : '前往撤離點'
+  else if (g.left) task.textContent = '第 ' + g.wave + ' 波 · 剩 ' + g.left + ' 隻'
+  else if (g.wave < waves.length)
+    task.textContent = '第 ' + (g.wave + 1) + ' 波 · ' + Math.max(0, Math.ceil(waves[g.wave].time - g.time)) + ' 秒後'
+  else task.textContent = '撤離倒數 ' + Math.ceil(270 - g.time) + ' 秒'
   byId('hurt').style.opacity = g.invincible > 0.49 ? '1' : '0'
   for (const k of ['claw', 'roll', 'skill'] as const) {
     const el = byId(k)
@@ -306,16 +332,18 @@ function hud(g: Game) {
     (matchMedia('(pointer:fine)').matches ? 'E · ' : '') +
     (drop ? (g.weapon < 0 ? '拾取' : '換成') + weapons[drop.weapon] : gate ? shortcuts[gate.action] : '')
   const nearest = (list: Point[]) => list.reduce((a, b) => dist(p, a) < dist(p, b) ? a : b)
-  const warnings = g.enemies.filter((e) => e.kind === 3 && e.wind > 0)
+  const warnings = g.enemies.filter((e) => (e.kind === 3 || e.kind === 6) && e.wind > 0)
   const hidden = g.enemies.filter((e) => e.required && !g.visible(e))
   function arrow(q: Point, text: string, color: string, r: number) {
     const a = angle(p, q)
     return `<div class="dir" style="color:${color};left:${50 + Math.sin(a) * r}%;top:${54 - Math.cos(a) * r * 0.77}%"><b style="transform:rotate(${a}rad)">➤</b>${text}</div>`
   }
   let dirs = ''
-  if (g.open) dirs += arrow(g.exit, '撤離', '#6affe0', 29)
+  if (g.escape && !g.escape.escaped) dirs += arrow(g.escape.gate, '逃生', '#62eaff', 24)
+  else if (g.open) dirs += arrow(g.exit, '撤離', '#6affe0', 29)
   else if (hidden.length) dirs += arrow(nearest(hidden), '屍潮', '#ffd58d', 26)
-  if (g.cans.length && (g.food < 65 || g.time < 8)) dirs += arrow(nearest(g.cans), '罐頭', '#51ffc9', 19)
+  if (!g.escape && g.cans.length && (g.food < 65 || g.time < 8)) dirs += arrow(nearest(g.cans), '罐頭', '#51ffc9', 19)
+  if (!g.escape && g.hp < 45 && g.medkits.length) dirs += arrow(nearest(g.medkits), '急救包', '#ff92ac', 27)
   if (warnings.length) dirs += arrow(warnings[0], '● 快閃！', '#ff596e', 34)
   byId('direction').innerHTML = dirs
   function tag(q: Point, txt: string) {
@@ -329,7 +357,7 @@ function hud(g: Game) {
         tag(
           e,
           (e.wind ? '❗' : e.required ? '◆ ' : '') +
-            ['', '', '大殭屍', '首領'][e.kind] +
+            zombies[e.kind].name +
             '<i style="--hp:' +
             (e.hp / e.max) * 100 +
             '%"></i>',
@@ -348,7 +376,9 @@ function hud(g: Game) {
       return `<b class="damage${f.heavy ? ' heavy' : ''}" style="left:${pos.x * 100}%;top:${pos.y * 100}%;translate:-50% -${50 + rise}px;opacity:${Math.min(1, f.life * 6)}">${f.amount}</b>`
     }).join('')
   const guide = byId('guide')
-  if (g.cleared < 3 && !insideZone(p, g.zone, 2)) {
+  if (g.escape) guide.textContent = g.escape.escaped ? '舊區已封鎖' : '進入藍圈或直接跨入新區'
+  else if (g.ruins && insideZone(p, g.ruins, -2.5)) guide.textContent = '舊區已封鎖'
+  else if (g.cleared < 3 && !insideZone(p, zones[g.cleared], 2)) {
     const required = zones.findIndex((zone) => insideZone(p, zone, 2))
     guide.textContent = '清完第 ' + required + ' 波可通行'
   } else if (g.time < 14 && g.weapon < 0) {

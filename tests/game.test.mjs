@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Game, waves, upgrades } from '../src/game.ts'
+import { Game, waves, upgrades, zombies } from '../src/game.ts'
 import { point, dist, angle, waypoint, exit, exits, blocks, blocked, supplies, clear, insideZone } from '../src/world.ts'
 import { initial, settle } from '../src/save.ts'
 
@@ -41,12 +41,21 @@ test('封鎖線阻擋移動，清完每波才開放下一區與補給', () => {
     for (const e of g.enemies) if (e.required) g.damage(e, 999, 0)
     g.tick(0.01)
     assert.equal(g.cleared, i + 1)
-    assert.equal(g.cans.length, [14, 44, 124][i])
+    const escape = g.escape
+    assert.equal(escape.deadline - g.time, 5)
+    assert.ok(dist(g.player, escape.gate) <= 4.01 && clear(g.player, escape.gate, 0.38))
+    g.player = { ...escape.gate }
+    g.tick(0.01)
+    assert.ok(escape.escaped)
+    assert.ok(!insideZone(g.player, escape.old))
+    assert.ok(!insideZone(escape.gate, g.zone))
+    assert.equal(g.cans.length, [5, 15, 80][i])
     assert.ok(g.cans.every((p) => insideZone(p, g.zone)))
+    assert.ok(g.medkits.every((p) => insideZone(p, g.zone)))
+    run(g, 5)
+    assert.equal(g.escape, undefined)
+    assert.equal(g.outcome, null)
   }
-  g.stick = point(1, 0)
-  run(g, 0.5)
-  assert.ok(g.player.x > 18)
   const far = blank()
   far.player = point(-72, -88)
   far.time = 270
@@ -55,6 +64,56 @@ test('封鎖線阻擋移動，清完每波才開放下一區與補給', () => {
   assert.equal(dist(far.player, far.exit), 0)
   run(far, 2)
   assert.equal(far.outcome, '成功撤離')
+})
+test('舊區五秒後爆炸，無敵也會死亡，越界逃生後無法折返', () => {
+  const g = blank()
+  g.wave = 1
+  g.tick(0.01)
+  run(g, 4.9)
+  assert.equal(g.outcome, null)
+  g.press('roll')
+  run(g, 0.1)
+  assert.equal(g.outcome, '舊區爆炸')
+  assert.equal(g.hp, 0)
+  const safe = blank()
+  safe.player = point(-17, 3)
+  safe.wave = 1
+  safe.tick(0.01)
+  safe.stick = point(-1, 0)
+  run(safe, 0.5)
+  assert.ok(safe.escape.escaped)
+  safe.stick = point(1, 0)
+  run(safe, 5)
+  assert.ok(safe.player.x < -18 && safe.blastTime > 0)
+  assert.equal(safe.outcome, null)
+})
+test('急救包隨機放在空地，滿血保留，受傷自動回復最多 35', () => {
+  const g = blank()
+  assert.equal(g.medkits.length, 2)
+  assert.ok(g.medkits.every((kit) => !blocked(kit, 0.9) && insideZone(kit, g.zone)))
+  g.player = { ...g.medkits[0] }
+  run(g, 0.1)
+  assert.equal(g.medkits.length, 2)
+  g.hp = 50
+  run(g, 0.1)
+  assert.equal(g.hp, 85)
+  g.player = { ...g.medkits[0] }
+  run(g, 0.1)
+  assert.equal(g.hp, 100)
+  assert.equal(g.medkits.length, 0)
+})
+test('狂奔屍近身快攻、鐵甲巨屍抗擊退、毒刺屍三向攻擊', () => {
+  const g = blank()
+  g.spawn(4, false, point(0, 5))
+  run(g, 0.6)
+  assert.equal(g.hp, 100 - zombies[4].damage)
+  const tank = g.spawn(5, false, point(0, 4.9))
+  g.damage(tank, 20, 2)
+  assert.equal(tank.z, 4.9)
+  const ranged = blank()
+  ranged.spawn(6, false, point(0, 7))
+  run(ranged, 1.2)
+  assert.equal(new Set(ranged.shots.map((s) => s.a)).size, 3)
 })
 test('九隻開場，飽食度每秒消耗 1.2，每波提高近戰與遠攻傷害', () => {
   assert.equal(new Game(0).enemies.length, 9)
@@ -123,7 +182,7 @@ test('陰影中的殭屍能從背後攻擊，牆壁與翻滾仍能擋下傷害',
     }
     if (action === 'roll') g.press('roll')
     run(g, 0.25)
-    assert.equal(g.hp, action === 'stay' ? 90 : 100)
+    assert.equal(g.hp, action === 'stay' ? 88 : 100)
   }
 })
 test('經驗晶石掉落、隔牆阻擋、連續升級與選擇時暫停', () => {
@@ -195,7 +254,7 @@ test('視野、轉向、門框、遮擋與近戰', () => {
   assert.ok(!g.visible(point(0, 2)))
   const e = g.spawn(0, false, point(0, 2))
   run(g, 0.85)
-  assert.equal(g.hp, 90)
+  assert.equal(g.hp, 88)
   g.face = Math.PI
   g.tick(0.01)
   assert.equal(g.lock, e)
@@ -220,7 +279,7 @@ test('遠攻預警、受擊、翻滾、牆壁攔截', () => {
       Object.assign(g.shots[0], { x: 0, z: -9, a: Math.PI })
     }
     run(g, 0.7)
-    assert.equal(g.hp, action === 'stay' ? 84 : 100)
+    assert.equal(g.hp, action === 'stay' ? 80 : 100)
   }
 })
 test('掉落、換裝挑戰、每局只結算新獎勵', () => {
@@ -301,7 +360,7 @@ test('飢餓、死亡、逾時與壓線撤離', () => {
   assert.equal(dead.outcome, '被殭屍包圍了')
   for (const inside of [true, false]) {
     const g = blank()
-    g.wave = 3
+    g.wave = g.cleared = 3
     g.time = 298
     if (inside) g.player = { ...exit }
     run(g, 2)
@@ -324,9 +383,11 @@ for (let id = 0; id < 3; id++)
       const threat = nearest(g.enemies.filter((e) => clear(e, p)))
       if (g.food < 57 && !goal) goal = nearest(g.cans)
       if (!g.cans.includes(goal)) goal = undefined
-      let target =
-        goal || nearest(g.enemies.filter((e) => e.required)) || (g.time > 250 ? exit : point(0, 3))
-      if (threat && dist(p, threat) < 2) {
+      const fleeing = g.escape && !g.escape.escaped
+      const heal = g.hp < 65 && nearest(g.medkits)
+      const target = fleeing ? g.escape.gate :
+        goal || heal || nearest(g.enemies.filter((e) => e.required)) || (g.cleared === 3 ? g.exit : p)
+      if (!fleeing && threat && dist(p, threat) < g.attackRange) {
         g.stick = point(0, 0)
         g.face = angle(p, threat)
         g.press('claw')

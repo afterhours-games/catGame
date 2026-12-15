@@ -292,8 +292,8 @@ export function makeCat(id: number, wear: Outfit) {
 export function makeEnemy(kind: number) {
   const root = node(),
     arms: TransformNode[] = []
-  const skin = ['84c991', 'b9d970', '70bfc7', 'c294ea'][kind]
-  const cloth = ['765898', 'eb6554', '375693', 'ac3382'][kind]
+  const skin = ['84c991', 'b9d970', '70bfc7', 'c294ea', 'ff8f71', '96a4cb', 'c0ed6e'][kind]
+  const cloth = ['765898', 'eb6554', '375693', 'ac3382', 'ae2746', '38405b', '296d66'][kind]
   ball(root, 0, 0.65, 0, 0.82, 0.95, 0.67, cloth)
   ball(root, 0, 1.25, 0, 1.08, 1, 0.95, skin)
   for (const s of [-1, 1]) {
@@ -307,10 +307,29 @@ export function makeEnemy(kind: number) {
   }
   box(root, 0, 1.055, 0.436, 0.29, 0.083, 0.072, ink)
   box(root, 0.059, 1.04, 0.483, 0.08, 0.117, 0.04, cream)
-  if (kind === 3) for (let i = -1; i <= 1; i++) drum(root, i * 0.25, 1.83, 0, 0.28, 0.48, 'ffbd4b', 0.07)
-  else box(root, 0, 1.702, 0, 0.66, 0.127, 0.47, cloth).rotation.z = 0.14
+  if (kind === 3) {
+    for (let i = -1; i <= 1; i++) drum(root, i * 0.25, 1.83, 0, 0.28, 0.48, 'ffbd4b', 0.07)
+  } else if (kind === 4) {
+    for (let i = -2; i <= 2; i++)
+      drum(root, 0, 1.78, i * 0.16, 0.25, 0.48 - Math.abs(i) * 0.08, 'ff3b4a', 0.04).rotation.x = -0.64
+    for (const s of [-1, 1]) box(root, s * 0.45, 1.4, 0, 0.19, 0.17, 0.73, 'ffce59')
+  } else if (kind === 5) {
+    box(root, 0, 1.64, -0.04, 1.15, 0.44, 1.04, '434b6a')
+    box(root, 0, 1.88, -0.04, 0.22, 0.08, 1.04, 'ff973b')
+    for (const s of [-1, 1]) {
+      box(root, s * 0.58, 1.01, 0, 0.4, 0.38, 0.73, '7983a0')
+      drum(root, s * 0.64, 1.22, 0, 0.18, 0.19, 'ffc06b', 0.02)
+    }
+  } else if (kind === 6) {
+    for (let i = -2; i <= 2; i++) {
+      const a = i * 0.82
+      drum(root, Math.sin(a) * 0.52, 1.61, -Math.cos(a) * 0.52, 0.29, 0.72, 'ccff43', 0.025)
+        .rotation.z = -Math.sin(a) * 0.95
+    }
+    ball(root, 0, 1.69, 0, 0.58, 0.37, 0.64, '74348d')
+  } else box(root, 0, 1.702, 0, 0.66, 0.127, 0.47, cloth).rotation.z = 0.14
   bake(root)
   drum(root, 0, 0.038, 0, 1.21, 0.026, '222138')
-  root.scaling.setAll([0.82, 0.74, 1.1, 1.34][kind])
+  root.scaling.setAll([0.82, 0.74, 1.1, 1.34, 0.94, 1.42, 1.14][kind])
   return { root, arms }
 }

@@ -15,9 +15,12 @@ export const zones = [
   { name: '南北街區', x: 54, z: 54 },
   { name: '外環街區', x: boundary, z: boundary },
 ]
-const wholeMap = zones[zones.length - 1]
-export function insideZone(p: Point, zone: Point, pad = 0) {
-  return Math.abs(p.x) < zone.x - pad && Math.abs(p.z) < zone.z - pad
+export type Zone = Point & { name: string; ruins?: Point }
+const wholeMap: Zone = zones[zones.length - 1]
+export function insideZone(p: Point, zone: Point & { ruins?: Point }, pad = 0) {
+  const closed = zone.ruins
+  return Math.abs(p.x) < zone.x - pad && Math.abs(p.z) < zone.z - pad &&
+    (!closed || Math.abs(p.x) > closed.x + pad || Math.abs(p.z) > closed.z + pad)
 }
 const foodSpots = [point(-6, 5), point(12, 12), point(-14, -1), point(12, -9), point(-8, -14)]
 export const shortcuts = ['跳躍', '攀爬', '鑽縫']
@@ -104,8 +107,19 @@ export function blocked(p: Point, pad = 0.38) {
 }
 export function move(p: Point, a: number, length: number, zone = wholeMap) {
   const next = offset(p, a, length)
-  if (Math.abs(next.x) < zone.x - 0.45 && !blocked(point(next.x, p.z))) p.x = next.x
-  if (Math.abs(next.z) < zone.z - 0.45 && !blocked(point(p.x, next.z))) p.z = next.z
+  const horizontal = point(next.x, p.z)
+  if (insideZone(horizontal, zone, 0.45) && !blocked(horizontal)) p.x = next.x
+  const vertical = point(p.x, next.z)
+  if (insideZone(vertical, zone, 0.45) && !blocked(vertical)) p.z = next.z
+}
+export function ruinsDistance(p: Point, a: number, closed?: Point, pad = 0) {
+  if (!closed) return Infinity
+  const dx = Math.sin(a) || 1e-10, dz = Math.cos(a) || 1e-10
+  const x1 = (-closed.x - pad - p.x) / dx, x2 = (closed.x + pad - p.x) / dx
+  const z1 = (-closed.z - pad - p.z) / dz, z2 = (closed.z + pad - p.z) / dz
+  const near = Math.max(Math.min(x1, x2), Math.min(z1, z2))
+  const far = Math.min(Math.max(x1, x2), Math.max(z1, z2))
+  return near >= 0 && far >= near ? near : Infinity
 }
 // Slab intersection for both ground illumination and line of sight.
 export function ray(p: Point, a: number, max = 9, pad = 0) {
@@ -124,8 +138,11 @@ export function ray(p: Point, a: number, max = 9, pad = 0) {
   }
   return max
 }
-export const clear = (a: Point, b: Point, pad = 0) =>
-  ray(a, angle(a, b), dist(a, b), pad) >= dist(a, b) - 0.001
+export function clear(a: Point, b: Point, pad = 0, zone = wholeMap) {
+  const direction = angle(a, b), length = dist(a, b)
+  return ruinsDistance(a, direction, zone.ruins, pad) >= length - 0.001 &&
+    ray(a, direction, length, pad) >= length - 0.001
+}
 
 // Cache only the walkable cells and edges visited by a search.
 const cells = new Map<number, Point | null>()
@@ -148,7 +165,7 @@ function neighbors(p: Point) {
   edges.set(p, list)
   return list
 }
-function nearestCell(p: Point, zone: Point) {
+function nearestCell(p: Point, zone: Zone) {
   const clamp = (n: number, limit: number) => Math.max(1 - limit, Math.min(limit - 1, Math.round(n)))
   const cx = clamp(p.x, zone.x), cz = clamp(p.z, zone.z)
   let best: Point | undefined
@@ -159,7 +176,7 @@ function nearestCell(p: Point, zone: Point) {
       for (let j = -r; j <= r; j++) {
         if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue
         const cell = cellAt(cx + i, cz + j)
-        if (cell && insideZone(cell, zone) && dist(cell, p) < d && (inside || clear(p, cell, 0.379))) {
+        if (cell && insideZone(cell, zone) && dist(cell, p) < d && (inside || clear(p, cell, 0.379, zone))) {
           d = dist(cell, p)
           best = cell
         }
@@ -170,7 +187,7 @@ function nearestCell(p: Point, zone: Point) {
   throw new Error('No walkable cell')
 }
 export function waypoint(p: Point, target: Point, zone = wholeMap) {
-  if (insideZone(target, zone, 0.45) && clear(p, target, 0.379)) return target
+  if (insideZone(target, zone, 0.45) && clear(p, target, 0.379, zone)) return target
   const start = nearestCell(p, zone),
     end = nearestCell(target, zone)
   const queue = [end],
@@ -184,9 +201,30 @@ export function waypoint(p: Point, target: Point, zone = wholeMap) {
       }
   }
   let q = start
-  while (q !== end && next.has(q) && clear(p, next.get(q)!, 0.379)) q = next.get(q)!
+  while (q !== end && next.has(q) && clear(p, next.get(q)!, 0.379, zone)) q = next.get(q)!
   return q
 }
 export function freeSpot(p: Point, zone = wholeMap) {
   return { ...nearestCell(p, zone) }
+}
+
+// Place the evacuation ring within a short, unobstructed walk, even inside a shop.
+export function escapeRoute(p: Point, old: Zone, next: Zone) {
+  const exits: Point[] = []
+  for (const sign of [-1, 1]) {
+    if (next.x > old.x) exits.push(point(sign * (old.x + 2), p.z))
+    if (next.z > old.z) exits.push(point(p.x, sign * (old.z + 2)))
+  }
+  const nearest = exits.sort((a, b) => dist(a, p) - dist(b, p))[0]
+  const landing = freeSpot(nearest, { ...next, ruins: old })
+  const direction = angle(p, landing)
+  for (const distance of [4, 3, 2, 1.5]) {
+    for (let i = 0; i < 32; i++) {
+      const turn = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * Math.PI / 16
+      const gate = offset(p, direction + turn, distance)
+      if (insideZone(gate, old, 0.5) && !blocked(gate, 0.48) && clear(p, gate, 0.38, old))
+        return { gate, landing }
+    }
+  }
+  return { gate: landing, landing }
 }

@@ -1,5 +1,5 @@
 export type Sound =
-  | 'gem' | 'level'
+  | 'gem' | 'level' | 'blast'
   | 'hungry' | 'impact' | 'crush'
   | 'tap' | 'scratch' | 'heavy' | 'swish' | 'roll' | 'dash' | 'throw' | 'smash'
   | 'roar' | 'defeat' | 'hurt' | 'charge' | 'eat' | 'equip' | 'wave' | 'win' | 'lose'
@@ -110,6 +110,9 @@ export class Soundtrack {
       case 'hungry': return chime(81, 74, 81, 74)
       case 'gem': return chime(83, 90)
       case 'level': return chime(69, 74, 78, 81, 86)
+      case 'blast':
+        this.hiss(t, 2900, 90, 0.96, 0.63)
+        return this.tone(t, 164, 0.82, 0.39, 'sine', 33, 0.004)
       case 'impact':
       case 'crush': {
         const heavy = cue === 'crush'

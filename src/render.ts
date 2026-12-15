@@ -10,7 +10,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { v, node, ball, drum, tube, box, bake, makeCat, makeEnemy, makeWeapon } from './models.ts'
-import { boundary, districts, districtSize, layouts, ray, clear, type Point } from './world.ts'
+import { boundary, districts, districtSize, layouts, ray, clear, insideZone, ruinsDistance, type Point } from './world.ts'
 import type { Game, Outfit, Enemy } from './game.ts'
 
 function district(layout: number) {
@@ -145,17 +145,34 @@ function district(layout: number) {
   bake(land)
   return land
 }
+function wreckage() {
+  const rubble = node()
+  box(rubble, 0, 0, 0, 36, 0.1, 36, '291e31')
+  for (let i = 0; i < 80; i++) {
+    const x = 16.8 * Math.sin(i * 27.1), z = 16.8 * Math.cos(i * 39.3)
+    const h = 0.12 + (i % 7) * 0.1
+    box(rubble, x, h / 2, z, h * 2, h, h, i % 3 ? '46323f' : '6b4144').rotation.y = i
+    box(rubble, x + 0.8, 0.08, z, h, 0.08, 0.14, 'ff6935').rotation.y = -i
+  }
+  bake(rubble)
+  return rubble
+}
 function street() {
   const land = node()
   const size = boundary * 2 + 100
   box(land, 0, -0.18, 0, size, 0.3, size, '1a1b38')
   // Clones share the baked geometry. Babylon culls off-camera blocks.
   const templates = layouts.map((_, i) => district(i))
-  for (const { x, z, layout, mirror } of districts) {
+  const rubble = wreckage()
+  const tiles = districts.map(({ x, z, layout, mirror }) => {
     const tile = templates[layout].clone('district', land)!
     tile.position.set(x, 0, z)
     tile.scaling.x = mirror
-  }
+    const debris = rubble.clone('ruins', land)!
+    debris.position.set(x, 0, z)
+    return { tile, debris }
+  })
+  rubble.dispose()
   for (const template of templates) template.dispose()
   const row = node()
   box(row, 0, 0.35, 0, districtSize, 0.7, 0.5, '4c456d')
@@ -200,7 +217,14 @@ function street() {
     light.range = 7.8
     light.parent = lighting
   }
-  return { land, lighting }
+  function setRuins(ruins?: Point) {
+    for (const { tile, debris } of tiles) {
+      const destroyed = !!ruins && insideZone(tile.position, ruins)
+      tile.setEnabled(!destroyed)
+      debris.setEnabled(destroyed)
+    }
+  }
+  return { land, lighting, setRuins }
 }
 function material(color: string, alpha = 1) {
   const m = new StandardMaterial('glow')
@@ -369,6 +393,17 @@ function canSplash() {
   }
   return root
 }
+function firstAid() {
+  const kit = node()
+  box(kit, 0, 0.28, 0, 1, 0.55, 0.78, 'e73867')
+  box(kit, 0, 0.57, 0, 1.04, 0.14, 0.83, 'ff7296')
+  box(kit, 0, 0.67, 0, 0.62, 0.05, 0.19, 'fffbea')
+  box(kit, 0, 0.68, 0, 0.19, 0.05, 0.62, 'fffbea')
+  bake(kit)
+  ring(1.5, 'ff88ad', 0.075).parent = kit
+  kit.setEnabled(false)
+  return kit
+}
 function experienceGem() {
   const root = node()
   const crystal = new Mesh('xp crystal')
@@ -435,7 +470,21 @@ export function renderer(canvas: HTMLCanvasElement) {
   const rim = new DirectionalLight('rim', v(-0.5, -0.25, -0.8), scene)
   rim.diffuse = new Color3(0.55, 0.62, 1)
   rim.intensity = 0.43
-  const { land: map, lighting } = street()
+  const { land: map, lighting, setRuins } = street()
+  const seal = node()
+  const alarm = material('ff392d', 0.45)
+  for (const side of [-1, 1]) {
+    box(seal, side, 0.65, 0, 0.005, 1.3, 2, 'ffffff').material = alarm
+    box(seal, 0, 0.65, side, 2, 1.3, 0.005, 'ffffff').material = alarm
+  }
+  const medkit = firstAid()
+  const gate = node()
+  const outer = ring(2.1, '32deff', 0.15)
+  outer.parent = gate
+  const inner = ring(1.65, 'd1ffff', 0.07)
+  inner.parent = gate
+  const pool = drum(gate, 0, 0, 0, 2, 0.04, 'ffffff')
+  pool.material = material('159eff', 0.55)
   const updateBorders = barricades()
   const updateTrails = meleeTrails()
   const carried = [0, 1, 2].map(makeWeapon)
@@ -524,6 +573,16 @@ export function renderer(canvas: HTMLCanvasElement) {
     camera.setTarget(center)
     for (const m of [map, sector]) m.setEnabled(!!g)
     updateBorders(g)
+    seal.setEnabled(!!g?.escape?.escaped)
+    if (g?.escape?.escaped) {
+      seal.scaling.set(g.escape.old.x, 1, g.escape.old.z)
+      alarm.alpha = 0.45 + 0.18 * Math.sin(g.time * 5)
+    }
+    gate.setEnabled(!!g?.escape && !g.escape.escaped)
+    if (g?.escape && !g.escape.escaped) {
+      gate.position.set(g.escape.gate.x, 0.18, g.escape.gate.z)
+      inner.scaling.setAll(0.78 + Math.sin(g.time * 8) * 0.26)
+    }
     updateTrails(g)
     for (const item of carried) {
       item.setEnabled(false)
@@ -629,6 +688,7 @@ export function renderer(canvas: HTMLCanvasElement) {
         else if (kind === 6) splash.clone('splash', n)!.setEnabled(true)
         else if (kind === 7) sparks.clone('sparks', n)!.setEnabled(true)
         else if (kind === 8) gemModel.clone('xp', n)!.setEnabled(true)
+        else if (kind === 9) medkit.clone('medkit', n)!.setEnabled(true)
         else ball(n, 0, 0, 0, 1, 1, 1, kind === 3 ? 'ceff36' : 'd1fff0')
         items.set(p, n)
       }
@@ -638,6 +698,7 @@ export function renderer(canvas: HTMLCanvasElement) {
       return m
     }
     if (g) {
+      setRuins(g.escape?.escaped ? g.escape.old.ruins : g.ruins)
       const local = districts.find((d) =>
         Math.abs(d.x - g.player.x) <= districtSize / 2 && Math.abs(d.z - g.player.z) <= districtSize / 2)!
       lighting.position.set(local.x, 0, local.z)
@@ -650,7 +711,7 @@ export function renderer(canvas: HTMLCanvasElement) {
       for (let i = 0; i <= steps; i++) {
         const a = g.face + g.sightAngle * ((2 * i) / steps - 1)
         const dx = Math.sin(a), dz = Math.cos(a)
-        const length = Math.min(ray(g.player, a, g.sightRange),
+        const length = Math.min(ray(g.player, a, g.sightRange), ruinsDistance(g.player, a, g.ruins),
           (g.zone.x - Math.sign(dx) * g.player.x) / Math.abs(dx),
           (g.zone.z - Math.sign(dz) * g.player.z) / Math.abs(dz))
         positions[3 * i + 3] = Math.sin(a) * length
@@ -681,6 +742,8 @@ export function renderer(canvas: HTMLCanvasElement) {
           show(c, -1, 0.12 + 0.065 * Math.sin(now * 4))
       }
       for (const d of g.drops) show(d, d.weapon, 0.13)
+      for (const kit of g.medkits)
+        if (g.onScreen(kit)) show(kit, 9, 0.14 + 0.06 * Math.sin(now * 4))
       for (const gem of g.gems) {
         if (!g.onScreen(gem)) continue
         const age = g.time - gem.born

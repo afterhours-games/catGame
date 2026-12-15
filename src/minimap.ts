@@ -32,6 +32,13 @@ export function drawMinimap(canvas: HTMLCanvasElement, game: Game) {
   ctx.arc(radius, radius, game.sightRange, forward - game.sightAngle, forward + game.sightAngle)
   ctx.fillStyle = '#fff2ad2b'
   ctx.fill()
+  if (zone.ruins) {
+    const r = zone.ruins
+    ctx.fillStyle = '#501e32'
+    ctx.strokeStyle = '#fa693f'
+    ctx.fillRect(radius - r.x - player.x, radius - r.z + player.z, r.x * 2, r.z * 2)
+    ctx.strokeRect(radius - r.x - player.x, radius - r.z + player.z, r.x * 2, r.z * 2)
+  }
   ctx.restore()
 
   ctx.lineWidth = 0.45
@@ -53,6 +60,20 @@ export function drawMinimap(canvas: HTMLCanvasElement, game: Game) {
   }
   for (const item of game.drops)
     if (nearby(item)) marker(item, '#ffce4f', [[0,-1.8],[1.6,0],[0,1.8],[-1.6,0]])
+  for (const kit of game.medkits) {
+    if (!nearby(kit)) continue
+    marker(kit, '#ff89ad', [[-0.6,-1.7],[0.6,-1.7],[0.6,-0.6],[1.7,-0.6],[1.7,0.6],[0.6,0.6],
+      [0.6,1.7],[-0.6,1.7],[-0.6,0.6],[-1.7,0.6],[-1.7,-0.6],[-0.6,-0.6]])
+  }
+  if (game.escape && !game.escape.escaped) {
+    ctx.strokeStyle = '#51eaff'
+    ctx.lineWidth = 0.8
+    ctx.beginPath()
+    ctx.arc(x(game.escape.gate), y(game.escape.gate), 1.6, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = '#0a1026'
+    ctx.lineWidth = 0.45
+  }
   // Pin the nearest exit to the edge even when it is outside the local view.
   const exit = game.exit
   const dx = exit.x - player.x, dz = exit.z - player.z
@@ -67,5 +88,5 @@ export function drawMinimap(canvas: HTMLCanvasElement, game: Game) {
   marker(player, '#fffdf0', [[0,-2.5],[1.9,1.9],[0,1.05],[-1.9,1.9]])
   ctx.restore()
   const current = zones.find((area) => insideZone(player, area))!
-  canvas.nextElementSibling!.textContent = current.name + ' · ' + (game.cleared + 1) + '/4'
+  canvas.nextElementSibling!.textContent = current.name + ' · ' + (zones.indexOf(current) + 1) + '/4'
 }
