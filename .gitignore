@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.qa/
+.npm-cache/
+references/
+遊戲企畫書.md
+.env*
