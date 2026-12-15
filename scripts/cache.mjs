@@ -32,18 +32,31 @@ async function precache() {
     await Promise.all(files.slice(i, i + 4).map(file => storeAsset(cache, file)))
   }
 }
-self.addEventListener('install', event => event.waitUntil(precache()))
+self.addEventListener('install', event => event.waitUntil(precache().then(() => self.skipWaiting())))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
   for(const k of await caches.keys()) if(k.startsWith('meow-night-') && k!==cacheName)await caches.delete(k)
   await clients.claim()
 })()))
-self.addEventListener('fetch',e=>{
-  if(e.request.method!=='GET' || !e.request.url.startsWith(self.registration.scope))return
-  e.respondWith((async()=>{
-    const cache=await caches.open(cacheName)
-    const key=e.request.mode==='navigate'?'./index.html':e.request
-    return (await cache.match(key,{ignoreVary:true})) || fetch(e.request)
-  })())
+async function load(request) {
+  const cache = await caches.open(cacheName)
+  if (request.mode === 'navigate') {
+    // Revalidate the entry point so returning players get the current hashed assets.
+    try {
+      const response = await fetch(request, { cache: 'no-cache' })
+      if (response.ok) return response
+      return (await cache.match('./index.html')) || response
+    } catch (error) {
+      const offline = await cache.match('./index.html')
+      if (offline) return offline
+      throw error
+    }
+  }
+  return (await cache.match(request, { ignoreVary: true })) || fetch(request)
+}
+self.addEventListener('fetch', event => {
+  const { request } = event
+  if (request.method === 'GET' && request.url.startsWith(self.registration.scope))
+    event.respondWith(load(request))
 })
 `,
 )
