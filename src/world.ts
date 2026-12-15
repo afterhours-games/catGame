@@ -6,16 +6,26 @@ export const offset = (p: Point, a: number, len: number) =>
   point(p.x + Math.sin(a) * len, p.z + Math.cos(a) * len)
 export const halfAngle = (55 * Math.PI) / 180
 export const exit = point(0, -16)
-export const supplies = [point(-6, 5), point(12, 12), point(-14, -1), point(12, -9), point(-8, -14)]
+export const districtSize = 36
+export const boundary = districtSize * 2.5
+// Borders follow the seams between districts, never cutting through a shortcut.
+export const zones = [
+  { name: '中央街區', x: 18, z: 18 },
+  { name: '東西大道', x: 54, z: 18 },
+  { name: '南北街區', x: 54, z: 54 },
+  { name: '外環街區', x: boundary, z: boundary },
+]
+const wholeMap = zones[zones.length - 1]
+export function insideZone(p: Point, zone: Point, pad = 0) {
+  return Math.abs(p.x) < zone.x - pad && Math.abs(p.z) < zone.z - pad
+}
+const foodSpots = [point(-6, 5), point(12, 12), point(-14, -1), point(12, -9), point(-8, -14)]
 export const shortcuts = ['跳躍', '攀爬', '鑽縫']
 function block(x: number, z: number, w: number, d: number, kind: string, action = -1) {
   return { x, z, w, d, kind, action }
 }
-export const blocks = [
-  block(0, 18, 36.5, 0.5, 'fence'),
-  block(0, -18, 36.5, 0.5, 'fence'),
-  block(18, 0, 0.5, 36, 'fence'),
-  block(-18, 0, 0.5, 36, 'fence'),
+export type Block = ReturnType<typeof block>
+const shop = [
   block(0, 16, 14, 0.6, 'wall'),
   block(-7, 12, 0.6, 8.6, 'wall'),
   block(7, 12, 0.6, 8.6, 'wall'),
@@ -23,6 +33,20 @@ export const blocks = [
   block(4.5, 8, 5, 0.6, 'wall'),
   block(-4, 12, 1.4, 4, 'shelf'),
   block(3.6, 12, 2.7, 1.6, 'shelf'),
+]
+const park = [
+  block(-5, 13, 4, 5, 'bush'),
+  block(5, 13, 4, 5, 'bush'),
+  block(0, 9, 6, 1.2, 'crate', 0),
+  block(0, 15, 4, 1.4, 'tunnel', 2),
+]
+const parking = [
+  block(-5, 10, 2.4, 5, 'car'),
+  block(5, 10, 2.4, 5, 'car'),
+  block(0, 14, 8, 1.4, 'wall', 1),
+  block(0, 8, 5, 2.4, 'car'),
+]
+const street = [
   block(-12, 9, 3, 5, 'bush'),
   block(12, 6, 5, 2.4, 'car'),
   block(-9, 0, 2.4, 5, 'car'),
@@ -34,20 +58,60 @@ export const blocks = [
   block(0, -11, 5, 2.4, 'car'),
   block(10, -14, 4, 2, 'bush'),
 ]
-export type Block = (typeof blocks)[number]
-export function blocked(p: Point, pad = 0.38) {
-  return blocks.some((b) => Math.abs(b.x - p.x) < b.w / 2 + pad && Math.abs(b.z - p.z) < b.d / 2 + pad)
+export const layouts = [shop, park, parking].map((area) => [...area, ...street])
+const fences = [-boundary, boundary].flatMap((edge) => [
+  block(0, edge, boundary * 2 + 0.5, 0.5, 'fence'),
+  block(edge, 0, 0.5, boundary * 2, 'fence'),
+])
+export const blocks = [...fences]
+export const supplies: Point[] = []
+export const exits: Point[] = []
+export const districts: (Point & { mirror: number; layout: number })[] = []
+for (let i = -2; i <= 2; i++) {
+  for (let j = -2; j <= 2; j++) {
+    const x = i * districtSize, z = j * districtSize
+    const mirror = (i + j) % 2 ? -1 : 1
+    const layout = (i - j + 6) % 3
+    districts.push({ x, z, mirror, layout })
+    const place = (p: Point) => point(x + mirror * p.x, z + p.z)
+    blocks.push(...layouts[layout].map((b) => ({ ...b, ...place(b) })))
+    supplies.push(...foodSpots.map(place))
+    exits.push(place(exit))
+  }
 }
-export function move(p: Point, a: number, length: number) {
+export function nearestExit(p: Point, zone = wholeMap) {
+  return exits.filter((e) => insideZone(e, zone)).reduce((a, b) => dist(p, a) < dist(p, b) ? a : b)
+}
+
+// Each bucket includes the full sight radius around its edges.
+const buckets = new Map<number, Block[]>()
+function nearby(p: Point, range = 0) {
+  if (range > 10) return blocks
+  const x = Math.floor(p.x / 12), z = Math.floor(p.z / 12)
+  const key = x * 100 + z
+  let list = buckets.get(key)
+  if (!list) {
+    list = blocks.filter((b) =>
+      Math.abs(b.x - (x * 12 + 6)) <= b.w / 2 + 16 &&
+      Math.abs(b.z - (z * 12 + 6)) <= b.d / 2 + 16)
+    buckets.set(key, list)
+  }
+  return list
+}
+export function blocked(p: Point, pad = 0.38) {
+  return Math.max(Math.abs(p.x), Math.abs(p.z)) >= boundary ||
+    nearby(p, pad).some((b) => Math.abs(b.x - p.x) < b.w / 2 + pad && Math.abs(b.z - p.z) < b.d / 2 + pad)
+}
+export function move(p: Point, a: number, length: number, zone = wholeMap) {
   const next = offset(p, a, length)
-  if (!blocked(point(next.x, p.z))) p.x = next.x
-  if (!blocked(point(p.x, next.z))) p.z = next.z
+  if (Math.abs(next.x) < zone.x - 0.45 && !blocked(point(next.x, p.z))) p.x = next.x
+  if (Math.abs(next.z) < zone.z - 0.45 && !blocked(point(p.x, next.z))) p.z = next.z
 }
 // Slab intersection for both ground illumination and line of sight.
 export function ray(p: Point, a: number, max = 9, pad = 0) {
   const ix = 1 / (Math.sin(a) || 1e-10),
     iz = 1 / (Math.cos(a) || 1e-10)
-  for (const b of blocks) {
+  for (const b of nearby(p, max + pad)) {
     const dx = b.x - p.x,
       dz = b.z - p.z
     const x1 = (dx - b.w / 2 - pad) * ix,
@@ -63,36 +127,58 @@ export function ray(p: Point, a: number, max = 9, pad = 0) {
 export const clear = (a: Point, b: Point, pad = 0) =>
   ray(a, angle(a, b), dist(a, b), pad) >= dist(a, b) - 0.001
 
-// Build the walkable grid once. A blocked straight path only needs a short breadth-first search.
-const cells: Point[] = []
-for (let x = -17; x <= 17; x++)
-  for (let z = -17; z <= 17; z++) {
-    if (!blocked(point(x, z), 0.4)) cells.push(point(x, z))
-  }
-const edges = cells.map((p) => cells.filter((q) => q !== p && dist(p, q) < 1.5 && clear(p, q, 0.38)))
-const neighbors = new Map(cells.map((p, i) => [p, edges[i]]))
-function nearestCell(p: Point) {
-  let best = cells[0],
-    d = Infinity
-  for (const cell of cells) {
-    const length = dist(cell, p)
-    if (length < d && clear(p, cell, 0.379)) {
-      d = length
-      best = cell
-    }
-  }
-  return best
+// Cache only the walkable cells and edges visited by a search.
+const cells = new Map<number, Point | null>()
+const edges = new Map<Point, Point[]>()
+function cellAt(x: number, z: number) {
+  if (Math.abs(x) >= boundary || Math.abs(z) >= boundary) return
+  const key = x * boundary * 2 + z
+  if (!cells.has(key)) cells.set(key, blocked({ x, z }, 0.4) ? null : point(x, z))
+  return cells.get(key)
 }
-export function waypoint(p: Point, target: Point) {
-  if (clear(p, target, 0.379)) return target
-  const start = nearestCell(p),
-    end = nearestCell(target)
+function neighbors(p: Point) {
+  const cached = edges.get(p)
+  if (cached) return cached
+  const list = []
+  for (let x = p.x - 1; x <= p.x + 1; x++)
+    for (let z = p.z - 1; z <= p.z + 1; z++) {
+      const q = cellAt(x, z)
+      if (q && q !== p && clear(p, q, 0.38)) list.push(q)
+    }
+  edges.set(p, list)
+  return list
+}
+function nearestCell(p: Point, zone: Point) {
+  const clamp = (n: number, limit: number) => Math.max(1 - limit, Math.min(limit - 1, Math.round(n)))
+  const cx = clamp(p.x, zone.x), cz = clamp(p.z, zone.z)
+  let best: Point | undefined
+  let d = Infinity
+  const inside = blocked(p) || !insideZone(p, zone)
+  for (let r = 0; r <= boundary * 2; r++) {
+    for (let i = -r; i <= r; i++) {
+      for (let j = -r; j <= r; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue
+        const cell = cellAt(cx + i, cz + j)
+        if (cell && insideZone(cell, zone) && dist(cell, p) < d && (inside || clear(p, cell, 0.379))) {
+          d = dist(cell, p)
+          best = cell
+        }
+      }
+    }
+    if (best && (inside || d <= r + 0.5)) return best
+  }
+  throw new Error('No walkable cell')
+}
+export function waypoint(p: Point, target: Point, zone = wholeMap) {
+  if (insideZone(target, zone, 0.45) && clear(p, target, 0.379)) return target
+  const start = nearestCell(p, zone),
+    end = nearestCell(target, zone)
   const queue = [end],
     next = new Map<Point, Point>([[end, end]])
   for (let i = 0; i < queue.length && !next.has(start); i++) {
     const cell = queue[i]
-    for (const n of neighbors.get(cell)!)
-      if (!next.has(n)) {
+    for (const n of neighbors(cell))
+      if (!next.has(n) && insideZone(n, zone)) {
         next.set(n, cell)
         queue.push(n)
       }
@@ -101,6 +187,6 @@ export function waypoint(p: Point, target: Point) {
   while (q !== end && next.has(q) && clear(p, next.get(q)!, 0.379)) q = next.get(q)!
   return q
 }
-export function freeSpot(p: Point) {
-  return { ...nearestCell(p) }
+export function freeSpot(p: Point, zone = wholeMap) {
+  return { ...nearestCell(p, zone) }
 }

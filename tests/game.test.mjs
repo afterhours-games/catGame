@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Game } from '../src/game.ts'
-import { point, dist, angle, waypoint, exit, blocks, clear } from '../src/world.ts'
+import { Game, waves } from '../src/game.ts'
+import { point, dist, angle, waypoint, exit, exits, blocks, blocked, supplies, clear, insideZone } from '../src/world.ts'
 import { initial, settle } from '../src/save.ts'
 
 function seeded() {
@@ -16,6 +16,99 @@ function blank() {
 function run(g, seconds) {
   for (let i = 0; i < Math.round(seconds * 60); i++) g.tick(1 / 60)
 }
+test('封鎖線阻擋移動，清完每波才開放下一區與補給', () => {
+  const g = blank()
+  assert.ok([...supplies, ...exits].every((p) => !blocked(p)))
+  g.stick = point(1, 0)
+  run(g, 5)
+  assert.ok(g.player.x > 17 && g.player.x < 18)
+  g.press('roll')
+  run(g, 0.5)
+  assert.ok(g.player.x < 18)
+  assert.ok(blocked(point(90, 3)))
+  g.stick = point(0, 0)
+  g.cans.shift()
+  for (const [i, wave] of waves.entries()) {
+    g.time = wave.time
+    run(g, 0.1)
+    assert.equal(g.left, [12, 18, 24][i])
+    assert.ok(g.waveStarted >= wave.time && g.time - g.waveStarted < 0.1)
+    assert.equal(g.cleared, i)
+    assert.ok(g.enemies.every((e) => insideZone(e, g.zone) && !blocked(e)))
+    g.queue = []
+    g.tick(0.01)
+    assert.equal(g.cleared, i)
+    for (const e of g.enemies) if (e.required) g.damage(e, 999, 0)
+    g.tick(0.01)
+    assert.equal(g.cleared, i + 1)
+    assert.equal(g.cans.length, [14, 44, 124][i])
+    assert.ok(g.cans.every((p) => insideZone(p, g.zone)))
+  }
+  g.stick = point(1, 0)
+  run(g, 0.5)
+  assert.ok(g.player.x > 18)
+  const far = blank()
+  far.player = point(-72, -88)
+  far.time = 270
+  far.wave = 3
+  far.cleared = 3
+  assert.equal(dist(far.player, far.exit), 0)
+  run(far, 2)
+  assert.equal(far.outcome, '成功撤離')
+})
+test('九隻開場，飽食度每秒消耗 1.2，每波提高近戰與遠攻傷害', () => {
+  assert.equal(new Game(0).enemies.length, 9)
+  const g = blank()
+  run(g, 5)
+  assert.ok(Math.abs(g.food - 94) < 0.001)
+  for (const base of [10, 16, 18]) {
+    for (let wave = 0; wave <= 3; wave++) {
+      const game = blank()
+      game.wave = wave
+      game.hurt(base)
+      assert.equal(game.hp, 100 - Math.round(base * (1 + wave / 10)))
+    }
+  }
+})
+test('揮空不觸發打擊，多目標各顯示傷害但只播放一次命中音效', () => {
+  const g = blank()
+  const sounds = []
+  g.sound = (cue) => sounds.push(cue)
+  g.press('claw')
+  g.release('claw')
+  assert.deepEqual(sounds, ['scratch'])
+  assert.equal(g.effects.length, 0)
+  run(g, 0.3)
+  for (const x of [-0.5, 0.5]) g.spawn(0, false, point(x, 4.5))
+  g.press('claw')
+  g.release('claw')
+  assert.equal(sounds.filter((s) => s === 'impact').length, 1)
+  assert.equal(g.effects.length, 2)
+  assert.ok(g.effects.every((f) => f.kind === 'hit' && f.amount === 20))
+  run(g, 0.5)
+  assert.equal(g.effects.length, 0)
+  g.press('claw')
+  g.release('claw')
+  assert.ok(sounds.includes('crush'))
+})
+test('前爪交替抓擊，爪痕保留出手時的方向', () => {
+  const g = blank()
+  const ahead = g.spawn(0, false, point(0, 4.5))
+  const behind = g.spawn(0, false, point(0, 1.5))
+  g.press('claw')
+  g.release('claw')
+  assert.equal(ahead.hp, 20)
+  assert.equal(behind.hp, 40)
+  const first = g.scratch
+  g.face = Math.PI
+  assert.equal(first.face, 0)
+  run(g, 0.3)
+  g.press('claw')
+  run(g, 0.56)
+  g.release('claw')
+  assert.equal(g.scratch.side, -first.side)
+  assert.ok(g.scratch.strong)
+})
 test('視野、轉向、門框、遮擋與近戰', () => {
   const g = blank()
   assert.ok(g.visible(point(0, 10)))
@@ -73,19 +166,24 @@ test('掉落、換裝挑戰、每局只結算新獎勵', () => {
   assert.deepEqual(settle(data, g), [true, true, false, true])
   assert.deepEqual(settle(data, g), [false, false, false, false])
 })
-test('武器攻擊與獨立冷卻', () => {
+test('拾取武器會取消蓄力，並取代普通攻擊與冷卻', () => {
   for (const weapon of [0, 1, 2]) {
     const g = blank()
     g.drops.push({ ...g.player, weapon })
+    g.press('claw')
     g.press('use')
+    g.release('claw')
+    assert.equal(g.swing, 0)
     const e = g.spawn(0, false, point(0, 4.8))
     e.hp = 30
-    g.press('weapon')
+    g.press('claw')
+    g.release('claw')
+    assert.equal(g.claw, -1)
+    assert.equal(g.scratch, undefined)
     run(g, 0.21)
     assert.equal(g.kills, 1)
     assert.ok(g.used.has(weapon))
-    assert.ok(g.cd.weapon > 0)
-    assert.equal(g.cd.claw, 0)
+    assert.ok(g.cd.claw > 0)
   }
 })
 test('貓咪專屬技能與長按低吼', () => {
@@ -104,6 +202,7 @@ test('貓咪專屬技能與長按低吼', () => {
 })
 test('三種地形穿越', () => {
   const g = blank()
+  g.wave = g.cleared = 3
   for (const b of blocks.filter((b) => b.action >= 0)) {
     g.player = point(b.x, b.z + 1.3)
     g.press('use')
@@ -149,7 +248,7 @@ for (let id = 0; id < 3; id++)
         g.press('claw')
         g.release('claw')
       } else if (dist(p, target) > 0.35) {
-        const a = angle(p, waypoint(p, target))
+        const a = angle(p, waypoint(p, target, g.zone))
         g.stick = point(Math.sin(a), Math.cos(a))
       } else g.stick = point(0, 0)
       run(g, 0.1)

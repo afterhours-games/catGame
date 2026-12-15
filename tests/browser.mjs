@@ -22,6 +22,9 @@ try {
   assert.match(await page.locator('#notice').innerText(), /首次成功撤離/)
   await page.locator('.rack .wide').tap()
   await command('start').tap()
+  const radar = await page.locator('#minimap').boundingBox()
+  assert.ok(radar && radar.x > 195 && radar.y < 100 && radar.x + radar.width <= 390)
+  assert.match(await page.locator('#radar').innerText(), /中央街區.*1\/4/)
   const client = await page.context().newCDPSession(page)
   const send = (type, touchPoints) => client.send('Input.dispatchTouchEvent', { type, touchPoints })
   const stick = { id: 1, x: 108, y: 757 }

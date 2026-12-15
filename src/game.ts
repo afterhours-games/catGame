@@ -11,10 +11,13 @@ import {
   blocks,
   halfAngle,
   supplies,
-  exit,
+  zones,
+  insideZone,
+  nearestExit,
   type Point,
   type Block,
 } from './world.ts'
+import type { Sound } from './audio.ts'
 
 export const cats = [
   { name: '魚鬆', role: '均衡型', skill: '雙掌拍', desc: '連拍兩下，擊退前方的殭屍', cool: 12 },
@@ -30,9 +33,9 @@ export const tasks = [
   '一局內跳躍、攀爬、鑽縫並撤離',
 ]
 export const waves = [
-  { time: 45, types: [0, 0, 0, 0, 0] },
-  { time: 120, types: [2, 1, 0, 1, 2, 0, 0] },
-  { time: 210, types: [1, 2, 0, 1, 3, 0, 1, 2, 0, 0] },
+  { time: 45, types: [0, 0, 0, 1, 0, 0, 2, 0, 0, 1, 0, 0] },
+  { time: 120, types: [2, 1, 0, 1, 2, 0, 0, 1, 0, 2, 0, 1, 0, 1, 0, 2, 0, 0] },
+  { time: 210, types: [1, 2, 0, 1, 3, 0, 1, 2, 0, 0, 2, 0, 1, 0, 2, 1, 0, 0, 1, 2, 0, 1, 0, 0] },
 ]
 export const clock = (t: number) =>
   Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
@@ -51,9 +54,12 @@ export type Enemy = Point & {
   reload: number
   hit: number
 }
-type Shot = Point & { hostile: boolean; travel: number; a: number }
+type Shot = Point & { hostile: boolean; travel: number; distance: number; a: number }
 type Drop = Point & { weapon: number }
-type Effect = Point & { color: string; life: number }
+type Effect = Point & { life: number } & (
+  | { kind: 'splash' | 'defeat' }
+  | { kind: 'hit'; amount: number; heavy: boolean }
+)
 export type Outcome = '成功撤離' | '餓昏了' | '被殭屍包圍了' | '錯過末班車'
 export const stamp = (p: Point) => point(p.x, p.z)
 export class Game {
@@ -67,44 +73,62 @@ export class Game {
   taken = 0
   kills = 0
   wave = 0
+  waveStarted = -Infinity
+  lastImpact = -Infinity
+  cleared = 0
   weapon = -1
   used = new Set<number>()
   feats = new Set<number>()
-  cans = supplies.map(stamp)
+  cans = supplies.filter((p) => insideZone(p, this.zone)).map(stamp)
   enemies: Enemy[] = []
   drops: Drop[] = []
   shots: Shot[] = []
   effects: Effect[] = []
   queue: number[] = []
   arrival = 0
-  patrol = 18
+  patrol = 6
   hold = 0
   outcome: Outcome | null = null
   claw = -1
   skill = -1
   swing = 0
+  weaponSwing = -1
+  strikeAngle = 0
+  strikeDistance = 0
+  throwTime = 0
+  scratch?: Point & { face: number; side: number; strong: boolean }
+  paw = -1
   arc = 0
   invincible = 0
   roll = 0
   dash = 0
   second = 0
-  cd = { roll: 0, skill: 0, roar: 0, weapon: 0, claw: 0 }
+  cd = { roll: 0, skill: 0, roar: 0, claw: 0 }
   lock?: Enemy
   cross?: { start: Point; end: Point; progress: number; action: number }
   feedback = (message: string) => {}
-  sound = (tone: number) => {}
+  sound = (cue: Sound) => {}
   onScreen = (p: Point) => true
   random: () => number
   constructor(cat: number, random = Math.random) {
     this.cat = cat
     this.random = random
     this.spawn(0, false, point(0, 6.7))
+    this.spawn(0, false, point(-4.3, 6.2))
+    this.spawn(0, false, point(4.6, 6.4))
+    for (let i = 0; i < 6; i++) this.spawn(i === 2 ? 2 : 0, false)
+  }
+  get zone() {
+    return zones[this.cleared]
   }
   get left() {
     return this.queue.length + this.enemies.filter((e) => e.required).length
   }
   get open() {
-    return this.wave === 3 && !this.left && this.time >= 270
+    return this.cleared === waves.length && this.time >= 270
+  }
+  get exit() {
+    return nearestExit(this.player, this.zone)
   }
   get pickup() {
     return this.drops.find((d) => dist(d, this.player) < 1.55 && clear(d, this.player))
@@ -131,20 +155,18 @@ export class Game {
     const score = (e: Enemy) => Math.cos(angle(this.player, e) - this.face)
     return possible.sort((a, b) => score(b) - score(a))[0]
   }
-  spawn(kind: number, required: boolean, pos?: Point) {
-    const hp = [40, 35, 105, 240][kind]
-    let p = pos
-    if (!p) {
-      for (let i = 0; i < 24; i++) {
-        const dir = this.random() * Math.PI * 2
-        const candidate = offset(this.player, dir, 9.5 + this.random() * 4)
-        if (Math.max(Math.abs(candidate.x), Math.abs(candidate.z)) < 17 && !blocked(candidate, 0.55)) {
-          p = candidate
-          break
-        }
-      }
+  spawnPoint() {
+    const dir = this.random() * Math.PI * 2
+    for (let i = 0; i < 32; i++) {
+      const candidate = offset(this.player, dir + i * 2.4, 9.5 + this.random() * 4)
+      if (insideZone(candidate, this.zone, 0.55) && !blocked(candidate, 0.55) &&
+          this.enemies.every((e) => dist(e, candidate) > 1))
+        return candidate
     }
-    p ??= freeSpot(point(-this.player.x, -this.player.z + 10))
+    return freeSpot(offset(this.player, angle(this.player, point(0, 0)), 14), this.zone)
+  }
+  spawn(kind: number, required: boolean, p = this.spawnPoint()) {
+    const hp = [40, 35, 105, 240][kind]
     const e = {
       ...p,
       kind,
@@ -173,26 +195,38 @@ export class Game {
   damage(e: Enemy, amount: number, push: number, source = -1) {
     if (e.hp <= 0) return
     e.hp -= amount
+    const heavy = amount >= 40 || e.hp <= 0
+    this.effects.push({ ...stamp(e), kind: 'hit', amount, heavy, life: 0.45 })
+    // A single sweep can strike a crowd at once. Play one impact per beat.
+    if (this.time - this.lastImpact > 0.06) {
+      this.lastImpact = this.time
+      this.sound(heavy ? 'crush' : 'impact')
+    }
     e.hit = 0.17
     if (push) {
-      if (e.kind < 2 || source === 1) e.wind = 0
-      for (let i = 0; i < 10; i++) move(e, angle(this.player, e), push * (e.kind >= 2 ? 0.03 : 0.1))
+      if (e.kind < 2 || source === 1 || (e.kind === 2 && source < 0)) e.wind = 0
+      for (let i = 0; i < 10; i++) move(e, angle(this.player, e), push * (e.kind >= 2 ? 0.03 : 0.1), this.zone)
     }
     if (e.hp > 0) return
     this.kills++
+    this.sound('defeat')
     if (source >= 0) this.used.add(source)
-    this.effects.push({ ...stamp(e), color: '#bdffed', life: 0.45 })
+    this.effects.push({ ...stamp(e), kind: 'defeat', life: 0.45 })
     if (e.kind === 3 || (e.kind === 2 && this.random() < 0.5)) {
       this.drops.push({ ...stamp(e), weapon: Math.floor(this.random() * 3) })
       this.feedback('大殭屍掉了武器！靠近拾取')
     }
   }
-  sweep(range: number, power: number, push: number, source = -1) {
+  sweep(range: number, power: number, push: number, cue: Sound = 'smash', source = -1) {
     this.swing = 0.28
+    this.weaponSwing = source
+    this.scratch = undefined
     this.arc = range
-    this.sound(power > 35 ? 160 : 310)
+    this.sound(cue)
     this.hear(this.player, 5)
     const focus = this.target(range)
+    this.strikeAngle = source === 1 && focus ? angle(this.player, focus) : this.face
+    this.strikeDistance = source === 1 && focus ? dist(this.player, focus) : range
     for (const e of this.enemies) {
       if (!this.visible(e) || dist(e, this.player) > range) continue
       if (source === 1 && e !== focus) continue
@@ -201,46 +235,51 @@ export class Game {
   }
   press(key: string) {
     if (this.cross || this.outcome) return
-    if (key === 'claw' && !this.cd.claw) this.claw = 0
+    if (key === 'claw' && this.weapon < 0 && !this.cd.claw) this.claw = 0
     if (key === 'skill') this.skill = 0
     if (key === 'roll' && !this.cd.roll) {
       this.cancel()
       this.cd.roll = 2
       this.invincible = 0.46
       this.roll = 0.36
-      this.sound(460)
+      this.sound('roll')
     }
-    if (key === 'weapon' && this.weapon >= 0 && !this.cd.weapon) {
+    if ((key === 'claw' || key === 'weapon') && this.weapon >= 0 && !this.cd.claw) {
       if (this.weapon === 2) {
         const target = this.target(9)
         if (!target) {
           this.feedback('轉向視野內的殭屍')
           return
         }
+        const distance = dist(this.player, target)
         this.shots.push({
           ...this.player,
           a: angle(this.player, target),
-          travel: dist(this.player, target),
+          travel: distance,
+          distance,
           hostile: false,
         })
-        this.sound(650)
-      } else if (this.weapon === 1) this.sweep(3.5, 60, 1, 1)
-      else this.sweep(3.1, 38, 1.7, 0)
-      this.cd.weapon = [0.85, 0.65, 1][this.weapon]
+        this.throwTime = 0.38
+        this.sound('throw')
+      } else if (this.weapon === 1) this.sweep(3.5, 60, 1, 'swish', 1)
+      else this.sweep(3.1, 38, 1.7, 'swish', 0)
+      this.cd.claw = [0.85, 0.65, 1][this.weapon]
     }
     if (key === 'use') {
       const drop = this.pickup,
         gate = this.passage
       if (drop) {
+        this.claw = -1
         this.weapon = drop.weapon
         this.drops.splice(this.drops.indexOf(drop), 1)
-        this.sound(880)
-        this.feedback('已裝備 ' + weapons[this.weapon])
+        this.sound('equip')
+        this.feedback('普通攻擊換成' + weapons[this.weapon])
       } else if (gate) this.traverse(gate)
     }
   }
   traverse(b: Block) {
     this.cancel()
+    this.sound('roll')
     const end = point(this.player.x, b.z + Math.sign(b.z - this.player.z) * (b.d / 2 + 0.65))
     this.cross = { start: stamp(this.player), end, progress: 0, action: b.action }
     this.face = angle(this.player, end)
@@ -249,7 +288,10 @@ export class Game {
   release(key: string) {
     if (key === 'claw' && this.claw >= 0) {
       const strong = this.claw >= 0.55
-      this.sweep(strong ? 2.45 : 2.05, (this.cat === 2 ? 28 : 20) * (strong ? 2 : 1), strong ? 1 : 0)
+      this.paw *= -1
+      const power = this.cat === 2 ? 28 : 20
+      this.sweep(strong ? 2.45 : 2.05, strong ? power * 2 : power, strong ? 1 : 0.18, strong ? 'heavy' : 'scratch')
+      this.scratch = { ...this.player, face: this.face, side: this.paw, strong }
       this.cd.claw = strong ? 0.45 : 0.25
       this.claw = -1
     }
@@ -264,7 +306,7 @@ export class Game {
       if (this.cat === 1) {
         this.dash = 0.32
         this.invincible = 0.48
-        this.sound(700)
+        this.sound('dash')
       }
       if (this.cat === 2) this.sweep(3.3, 105, 1.5)
     }
@@ -274,9 +316,10 @@ export class Game {
   }
   hurt(n: number) {
     if (this.invincible > 0) return
-    this.hp = Math.max(0, this.hp - n)
+    const damage = Math.round(n * (1 + this.wave * 0.1))
+    this.hp = Math.max(0, this.hp - damage)
     this.invincible = 0.85
-    this.sound(92)
+    this.sound('hurt')
   }
   advance(dt: number) {
     if (this.cross) {
@@ -292,16 +335,16 @@ export class Game {
     const walking = Math.hypot(this.stick.x, this.stick.z) > 0.14
     if (walking && !this.roll && !this.dash) this.face = Math.atan2(this.stick.x, this.stick.z)
     const speed = this.dash ? 17 : this.roll ? 9 : walking ? (this.cat === 1 ? 5.15 : 4.35) : 0
-    if (speed) move(this.player, this.face, speed * dt)
+    if (speed) move(this.player, this.face, speed * dt, this.zone)
     if (this.claw >= 0) {
-      if (this.claw < 0.55 && this.claw + dt >= 0.55) this.sound(960)
+      if (this.claw < 0.55 && this.claw + dt >= 0.55) this.sound('charge')
       this.claw += dt
     }
     if (this.skill >= 0 && (this.skill += dt) >= 0.48) {
       this.skill = -1
       if (!this.cd.roar) {
         this.cd.roar = 6
-        this.sweep(3.4, 5, 2.6)
+        this.sweep(3.4, 5, 2.6, 'roar')
         this.hear(this.player, 13)
         this.feedback('低吼！')
       } else this.feedback('低吼冷卻中')
@@ -312,11 +355,18 @@ export class Game {
       this.food = Math.min(100, this.food + 45)
       this.cans.splice(i, 1)
       this.taken++
-      this.sound(1080)
+      this.sound('eat')
       this.feedback('吃到罐頭！')
     }
   }
   think(e: Enemy, dt: number) {
+    if (dist(e, this.player) > 28) {
+      // Keep distant pursuers in play without losing wave credit or resetting health.
+      Object.assign(e, this.spawnPoint())
+      e.goal = stamp(this.player)
+      e.face = angle(e, this.player)
+      e.wind = e.routeTime = e.alert = 0
+    }
     const p = this.player,
       d = dist(e, p),
       a = angle(e, p)
@@ -333,7 +383,7 @@ export class Game {
       e.wind = Math.max(0, e.wind - dt)
       if (!e.wind) {
         if (boss) {
-          this.shots.push({ ...stamp(e), a: e.face, hostile: true, travel: 12 })
+          this.shots.push({ ...stamp(e), a: e.face, hostile: true, travel: 12, distance: 12 })
         } else if (d < reach + 0.3 && this.visible(e)) this.hurt(e.kind === 2 ? 18 : 10)
         e.reload = boss ? 3 : 1.3
       }
@@ -348,22 +398,22 @@ export class Game {
     e.routeTime -= dt
     if (e.routeTime <= 0 || dist(e, e.via) < 0.12) {
       if (!e.alert) {
-        if (e.required && !this.cross) e.goal = freeSpot(p)
-        else if (dist(e, e.goal) < 0.5) e.goal = freeSpot(offset(e, this.random() * 6.28, 5))
+        if (e.required && !this.cross) e.goal = freeSpot(p, this.zone)
+        else if (dist(e, e.goal) < 0.5) e.goal = freeSpot(offset(e, this.random() * 6.28, 5), this.zone)
       }
-      e.via = waypoint(e, e.goal)
+      e.via = waypoint(e, e.goal, this.zone)
       e.routeTime = 0.35
     }
     if (dist(e, e.via) < 0.08) return
     e.face = angle(e, e.via)
     const speed = e.alert || e.required ? [1.24, d < 6 ? 3.55 : 2.3, 1.06, 1.38][e.kind] : 0.7
-    move(e, e.face, speed * dt)
+    move(e, e.face, speed * dt, this.zone)
   }
   projectiles(dt: number) {
     this.shots = this.shots.filter((s) => {
       const step = Math.min(s.travel, dt * (s.hostile ? 5.4 : 12))
       const next = offset(s, s.a, step)
-      if (!clear(s, next)) return false
+      if (!insideZone(next, this.zone) || !clear(s, next)) return false
       Object.assign(s, next)
       s.travel -= step
       if (s.hostile && dist(s, this.player) < 0.62) {
@@ -373,7 +423,7 @@ export class Game {
       if (!s.hostile && (s.travel <= 0 || this.enemies.some((e) => dist(s, e) < 0.5))) {
         for (const e of this.enemies) if (dist(e, s) < 1.7 && clear(s, e)) this.damage(e, 54, 1.2, 2)
         this.hear(s, 8)
-        this.effects.push({ ...stamp(s), color: '#ffba58', life: 0.45 })
+        this.effects.push({ ...stamp(s), kind: 'splash', life: 0.45 })
         return false
       }
       return s.travel > 0
@@ -385,29 +435,39 @@ export class Game {
     this.time += dt
     for (const key of Object.keys(this.cd) as (keyof typeof this.cd)[])
       this.cd[key] = Math.max(0, this.cd[key] - dt)
-    for (const key of ['roll', 'dash', 'invincible', 'swing'] as const)
+    for (const key of ['roll', 'dash', 'invincible', 'swing', 'throwTime'] as const)
       this[key] = Math.max(0, this[key] - dt)
-    this.food = Math.max(0, this.food - 0.75 * dt)
+    this.food = Math.max(0, this.food - 1.2 * dt)
     this.advance(dt)
     if (!this.food) this.hp = Math.max(0, this.hp - 8 * dt)
-    if (this.wave < 3 && this.time >= waves[this.wave].time) {
+    if (this.wave === this.cleared && this.wave < waves.length && this.time >= waves[this.wave].time) {
+      this.waveStarted = this.time
       this.queue.push(...waves[this.wave++].types)
+      this.sound('wave')
       this.feedback('第 ' + this.wave + ' 波屍潮來了！')
     }
-    if (this.queue.length && this.time >= this.arrival && this.enemies.length < 20) {
+    if (this.queue.length && this.time >= this.arrival && this.enemies.length < 46) {
       this.spawn(this.queue.shift()!, true)
-      this.arrival = this.time + 1.25
+      this.arrival = this.time + 1.65
     }
-    if (this.time >= this.patrol && this.enemies.length < 12 && this.time < 263) {
+    if (this.time >= this.patrol && this.enemies.length < 22 && this.time < 263) {
       this.spawn(this.wave >= 2 && this.random() < 0.35 ? 1 : 0, false)
-      this.patrol = this.time + 18
+      this.patrol = this.time + 6
     }
     for (const e of this.enemies) if (e.hp > 0) this.think(e, dt)
     this.projectiles(dt)
     this.enemies = this.enemies.filter((e) => e.hp > 0)
+    if (this.wave > this.cleared && !this.left) {
+      const previous = this.zone
+      this.cleared = this.wave
+      for (const p of supplies)
+        if (insideZone(p, this.zone) && !insideZone(p, previous)) this.cans.push(stamp(p))
+      this.feedback('第 ' + this.wave + ' 波已清除！' + this.zone.name + '開放')
+      this.sound('equip')
+    }
     this.effects = this.effects.filter((f) => (f.life -= dt) > 0)
     this.lock = this.target([3.1, 3.5, 9][this.weapon] ?? 2.05)
-    this.hold = this.open && dist(this.player, exit) < 1.7 ? this.hold + Math.min(dt, this.time - 270) : 0
+    this.hold = this.open && dist(this.player, this.exit) < 1.7 ? this.hold + Math.min(dt, this.time - 270) : 0
     if (this.hp <= 0) this.outcome = this.food ? '被殭屍包圍了' : '餓昏了'
     else if (this.hold >= 2 - 1e-6) this.outcome = '成功撤離'
     else if (this.time >= 300 - 1e-6) this.outcome = '錯過末班車'

@@ -25,17 +25,19 @@ import {
   Trophy,
   Wind,
   Target,
-  Backpack,
   createIcons,
 } from 'lucide'
-import { Game, cats, clock, outfits, tasks, weapons } from './game.ts'
-import { point, angle, dist, exit, shortcuts, blocks, type Point } from './world.ts'
+import { Game, cats, clock, outfits, tasks, weapons, waves } from './game.ts'
+import { point, angle, dist, shortcuts, blocks, insideZone, zones, type Point } from './world.ts'
+import { drawMinimap } from './minimap.ts'
+import { Soundtrack, type Sound } from './audio.ts'
 import { load, initial, save, settle } from './save.ts'
 import { renderer } from './render.ts'
 
 const ui = document.querySelector('main')!
 const canvas = document.querySelector('canvas')!
 const view = renderer(canvas)
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const icons = {
   PawPrint,
   Volume2,
@@ -62,7 +64,6 @@ const icons = {
   Trophy,
   Wind,
   Target,
-  Backpack,
 }
 const icon = (name: string) => '<i data-lucide="' + name + '"></i>'
 const byId = (id: string) => document.getElementById(id)!
@@ -78,19 +79,14 @@ function commit() {
   })
 }
 let id = data.chosen
-let audio: AudioContext | undefined
-function beep(freq = 520) {
-  if (!data.sound || !audio) return
-  const osc = audio.createOscillator(),
-    amp = audio.createGain()
-  const t = audio.currentTime
-  osc.frequency.value = freq
-  osc.frequency.exponentialRampToValueAtTime(freq * 0.54, t + 0.125)
-  amp.gain.setValueAtTime(0.082, t)
-  amp.gain.exponentialRampToValueAtTime(0.0001, t + 0.185)
-  osc.connect(amp).connect(audio.destination)
-  osc.start()
-  osc.stop(t + 0.2)
+let audio: Soundtrack | undefined
+function sound(cue: Sound) {
+  if (data.sound) audio?.play(cue)
+  if ((cue === 'impact' || cue === 'crush') && !reducedMotion.matches)
+    navigator.vibrate?.(cue === 'crush' ? 32 : 15)
+}
+function syncAudio() {
+  audio?.setEnabled(data.sound && !paused && !document.hidden)
 }
 let game: Game | undefined,
   paused = false,
@@ -111,7 +107,7 @@ function draw(html: string) {
 }
 const btn = (cmd: string, body: string, cls = '', label = '') =>
   `<button data-cmd="${cmd}" class="${cls}" ${label ? 'aria-label="' + label + '"' : ''}>${body}</button>`
-const audioButton = () => btn('sound', icon(data.sound ? 'volume-2' : 'volume-x'), 'round', '音效')
+const audioButton = () => btn('sound', icon(data.sound ? 'volume-2' : 'volume-x'), 'round', '音樂與音效')
 const back = () => btn('home', icon('arrow-left'), 'round', '返回選角')
 const pager = () =>
   btn('prev', icon('chevron-left'), 'round prev', '上一隻') +
@@ -171,9 +167,10 @@ function wardrobe() {
     <h3>頭套</h3>${options('hat')}<h3>全身衣服</h3>${options('suit')}
     ${btn('home', '完成換裝', 'primary wide')}</section>`)
 }
-const instructions = `<p>打完三波屍潮，在最後 30 秒跟著綠色箭頭到街口，守住光圈 2 秒。找綠色魚骨罐頭補充飽食度。</p>
+const instructions = `<p>每清完一波屍潮就開放下一區，殭屍也會越來越強。最後 30 秒跟著綠色箭頭到街口，守住光圈 2 秒。</p>
+<p>小地圖上方為北，白箭頭是你。綠罐補充飽食度，黃菱形是武器，藍旗指向最近的撤離點。橘線外的區域尚未開放。</p>
 <p>轉身照亮殭屍，牆壁會擋住視線。紅箭頭警告遠攻，翻滾躲開！</p>
-<ul><li>移動轉向 <b>搖桿 ／ WASD</b></li><li>揮爪・長按蓄力 <b>爪印 ／ 左鍵</b></li><li>技能・長按低吼 <b>閃電 ／ Q</b></li><li>翻滾 <b>風 ／ 空白鍵</b></li><li>使用武器 <b>背包 ／ 右鍵或 F</b></li><li>換武器・穿越地形 <b>靠近點按 ／ E</b></li></ul>`
+<ul><li>移動轉向 <b>搖桿 ／ WASD</b></li><li>抓擊・長按蓄力 <b>爪印 ／ 左鍵或 J</b></li><li>技能・長按低吼 <b>閃電 ／ Q</b></li><li>翻滾 <b>風 ／ 空白鍵</b></li><li>拾取・穿越地形 <b>靠近點按 ／ E</b></li></ul><p>拾取武器後，按原本的抓擊鍵就能使用武器。</p>`
 function help() {
   draw(
     `<div class="veil"><section class="panel"><h2>街區求生指南</h2>${instructions}${btn('home', '知道了', 'primary wide')}</section></div>`,
@@ -185,17 +182,20 @@ function start() {
   paused = false
   game = new Game(id)
   game.feedback = notice
-  game.sound = beep
+  game.sound = sound
   document.body.className = 'playing'
   const key = (code: string, symbol: string, text: string) =>
     `<button data-key="${code}" id="${code}" aria-label="${text}">${icon(symbol)}<small></small></button>`
-  draw(`<div class="stats">
+  draw(`<div id="wave-flash" hidden></div>
+    <div class="stats">
     <div class="bars"><div>${icon('heart')}<meter min="0" max="100" id="life"></meter></div><div>${icon('fish')}<meter min="0" max="100" id="food"></meter></div></div>
+    <div id="hunger" role="alert" hidden>${icon('fish')}<span>飽食度 <b aria-hidden="true"></b><strong>快去找罐頭！</strong></span></div>
     <div class="objective"><strong id="timer">5:00</strong><span id="task"></span></div>
     ${btn('pause', icon('pause'), 'round', '暫停')}</div>
+    <div id="radar"><canvas id="minimap" width="352" height="352" aria-label="周邊地圖"></canvas><span></span></div>
     <div id="tags"></div><div id="direction"></div><div id="hurt"></div>
     <div id="stick"><b></b></div>
-    <aside>${key('roll', 'wind', '翻滾')}${key('claw', 'paw-print', '揮爪')}${key('skill', 'zap', '技能')}${key('weapon', 'backpack', '武器')}</aside>
+    <aside>${key('roll', 'wind', '翻滾')}${key('claw', 'paw-print', '抓擊')}${key('skill', 'zap', '技能')}</aside>
     <div id="equipment"></div><button id="use" data-key="use"></button>
     <div id="guide"></div><div id="overlay"></div>`)
   notice('找綠色罐頭補充飽食度')
@@ -204,16 +204,17 @@ function start() {
 function pause() {
   if (!game || paused || game.outcome) return
   paused = true
+  syncAudio()
   clearInput()
   byId('overlay').innerHTML =
-    `<div class="veil"><section class="panel"><h2>遊戲暫停</h2>${instructions}<div class="row">${btn('quit', '離開本局', 'glass')}${btn('resume', icon('play') + ' 繼續', 'primary')}</div></section></div>`
+    `<div class="veil"><section class="panel"><h2>遊戲暫停 ${audioButton()}</h2>${instructions}<div class="row">${btn('quit', '離開本局', 'glass')}${btn('resume', icon('play') + ' 繼續', 'primary')}</div></section></div>`
   createIcons({ icons })
 }
 function result(g: Game) {
   clearInput()
   fresh = settle(data, g)
   commit()
-  beep(g.outcome === '成功撤離' ? 1180 : 132)
+  sound(g.outcome === '成功撤離' ? 'win' : 'lose')
   draw(`<div class="veil"><section class="panel results"><h2>${g.outcome}</h2>
     <div class="numbers"><span>時間<b>${clock(g.time)}</b></span><span>擊倒<b>${g.kills}</b></span><span>罐頭<b>${g.taken}</b></span></div>
     ${score()}<h3>服裝挑戰</h3>
@@ -223,9 +224,15 @@ function result(g: Game) {
 }
 function hud(g: Game) {
   const p = g.player
+  drawMinimap(byId('minimap') as HTMLCanvasElement, g)
   ;(byId('life') as HTMLMeterElement).value = g.hp
   ;(byId('food') as HTMLMeterElement).value = g.food
-  byId('food').parentElement!.classList.toggle('low', g.food < 25)
+  const hunger = byId('hunger')
+  if (g.food < 25 && hunger.hidden) sound('hungry')
+  hunger.hidden = g.food >= 25
+  if (!hunger.hidden) hunger.querySelector('b')!.textContent = Math.floor(g.food) + '%'
+  byId('food').parentElement!.classList.toggle('low', !hunger.hidden)
+  byId('wave-flash').hidden = g.time - g.waveStarted >= 2.7 || g.cleared === g.wave
   byId('timer').textContent = clock(Math.ceil(300 - g.time))
   byId('task').textContent = g.open
     ? g.hold
@@ -234,26 +241,31 @@ function hud(g: Game) {
     : g.left
       ? '第 ' + g.wave + ' 波 · 剩 ' + g.left + ' 隻'
       : g.wave < 3
-        ? '第 ' + (g.wave + 1) + ' 波 · ' + Math.ceil([45, 120, 210][g.wave] - g.time) + ' 秒後'
+        ? '第 ' + (g.wave + 1) + ' 波 · ' + Math.max(0, Math.ceil(waves[g.wave].time - g.time)) + ' 秒後'
         : '撤離倒數 ' + Math.ceil(270 - g.time) + ' 秒'
   byId('hurt').style.opacity = g.invincible > 0.49 ? '1' : '0'
-  for (const k of ['claw', 'roll', 'skill', 'weapon'] as const) {
+  for (const k of ['claw', 'roll', 'skill'] as const) {
     const el = byId(k)
     const t = g.cd[k]
     el.classList.toggle('charging', k === 'claw' ? g.claw >= 0.55 : k === 'skill' && g.skill >= 0)
-    el.querySelector('small')!.textContent = t > 0.25 ? Math.ceil(t) + '' : ''
+    el.querySelector('small')!.textContent =
+      k === 'claw' && g.weapon >= 0
+        ? t > 0 ? (Math.ceil(t * 10) / 10).toFixed(1) : ''
+        : t > 0.25 ? String(Math.ceil(t)) : ''
   }
-  byId('weapon').hidden = g.weapon < 0
-  byId('equipment').textContent =
-    (g.weapon < 0 ? '' : weapons[g.weapon] + '　') +
-    (g.cd.roar ? '低吼 ' + Math.ceil(g.cd.roar) + 's' : '')
+  const attack = byId('claw')
+  if (g.weapon >= 0 && attack.ariaLabel !== weapons[g.weapon]) {
+    attack.ariaLabel = weapons[g.weapon]
+    attack.innerHTML = '<span>' + weapons[g.weapon] + '</span><small></small>'
+  }
+  byId('equipment').textContent = g.cd.roar ? '低吼 ' + Math.ceil(g.cd.roar) + 's' : ''
   const drop = g.pickup,
     gate = g.passage
   byId('use').hidden = !drop && !gate
   byId('use').textContent =
     (matchMedia('(pointer:fine)').matches ? 'E · ' : '') +
     (drop ? (g.weapon < 0 ? '拾取' : '換成') + weapons[drop.weapon] : gate ? shortcuts[gate.action] : '')
-  const nearest = (list: Point[]) => list.slice().sort((a, b) => dist(p, a) - dist(p, b))[0]
+  const nearest = (list: Point[]) => list.reduce((a, b) => dist(p, a) < dist(p, b) ? a : b)
   const warnings = g.enemies.filter((e) => e.kind === 3 && e.wind > 0)
   const hidden = g.enemies.filter((e) => e.required && !g.visible(e))
   function arrow(q: Point, text: string, color: string, r: number) {
@@ -261,7 +273,7 @@ function hud(g: Game) {
     return `<div class="dir" style="color:${color};left:${50 + Math.sin(a) * r}%;top:${54 - Math.cos(a) * r * 0.77}%"><b style="transform:rotate(${a}rad)">➤</b>${text}</div>`
   }
   let dirs = ''
-  if (g.open) dirs += arrow(exit, '撤離', '#6affe0', 29)
+  if (g.open) dirs += arrow(g.exit, '撤離', '#6affe0', 29)
   else if (hidden.length) dirs += arrow(nearest(hidden), '屍潮', '#ffd58d', 26)
   if (g.cans.length && (g.food < 65 || g.time < 8)) dirs += arrow(nearest(g.cans), '罐頭', '#51ffc9', 19)
   if (warnings.length) dirs += arrow(warnings[0], '● 快閃！', '#ff596e', 34)
@@ -285,18 +297,25 @@ function hud(g: Game) {
       )
       .join('') +
     blocks
-      .filter((b) => b.action >= 0)
+      .filter((b) => b.action >= 0 && insideZone(b, g.zone) && g.onScreen(b))
       .map((b) => tag(b, shortcuts[b.action]))
       .join('') +
-    g.drops.map((d) => tag(d, weapons[d.weapon])).join('')
-  byId('guide').textContent =
-    g.time < 14
-      ? matchMedia('(pointer:fine)').matches
-        ? 'WASD 移動　左鍵揮爪・長按蓄力　Q 技能　空白鍵翻滾'
-        : '左側搖桿移動　點爪印攻擊・長按蓄力'
-      : g.food < 25
-        ? '肚子餓了！快找綠色罐頭'
-        : ''
+    g.drops.map((d) => tag(d, weapons[d.weapon])).join('') +
+    g.effects.map((f) => {
+      if (f.kind !== 'hit') return ''
+      const pos = view.project(f, g)
+      const rise = reducedMotion.matches ? 0 : (0.45 - f.life) * 56
+      return `<b class="damage${f.heavy ? ' heavy' : ''}" style="left:${pos.x * 100}%;top:${pos.y * 100}%;translate:-50% -${50 + rise}px;opacity:${Math.min(1, f.life * 6)}">${f.amount}</b>`
+    }).join('')
+  const guide = byId('guide')
+  if (g.cleared < 3 && !insideZone(p, g.zone, 2)) {
+    const required = zones.findIndex((zone) => insideZone(p, zone, 2))
+    guide.textContent = '清完第 ' + required + ' 波可通行'
+  } else if (g.time < 14 && g.weapon < 0) {
+    guide.textContent = matchMedia('(pointer:fine)').matches
+      ? 'WASD 移動　左鍵抓擊・長按蓄力　Q 技能　空白鍵翻滾'
+      : '左側搖桿移動　點爪印攻擊・長按蓄力'
+  } else guide.textContent = ''
 }
 function choose(i: number) {
   id = data.chosen = (i + 3) % 3
@@ -308,9 +327,7 @@ ui.addEventListener('click', (e) => {
   const button = (e.target as HTMLElement).closest('button')
   const cmd = button?.dataset.cmd
   if (!cmd) return
-  if (!audio && window.AudioContext) audio = new AudioContext()
-  if (audio?.state === 'suspended') void audio.resume()
-  beep()
+  if (!audio && window.AudioContext) audio = new Soundtrack()
   if (cmd === 'start') start()
   if (cmd === 'help') help()
   if (cmd === 'pause') pause()
@@ -325,9 +342,11 @@ ui.addEventListener('click', (e) => {
   if (cmd === 'sound') {
     data.sound = !data.sound
     commit()
-    if (closet) wardrobe()
-    else lobby()
+    button!.outerHTML = audioButton()
+    createIcons({ icons })
   }
+  syncAudio()
+  if (!paused) sound('tap')
   if (cmd.startsWith('hat') || cmd.startsWith('suit')) {
     const slot = cmd.startsWith('hat') ? 'hat' : 'suit'
     const n = Number(cmd.slice(slot.length))
@@ -371,6 +390,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && game) {
     if (paused) {
       paused = false
+      syncAudio()
       byId('overlay').innerHTML = ''
     } else pause()
     return
@@ -440,6 +460,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault())
 window.addEventListener('blur', pause)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause()
+  syncAudio()
 })
 lobby()
 let previous = performance.now(),
@@ -448,6 +469,7 @@ view.engine.runRenderLoop(() => {
   const now = performance.now()
   let dt = Math.min(0.25, (now - previous) / 1000)
   previous = now
+  if (audio) audio.mode = !game || game.outcome ? 'menu' : game.left ? 'wave' : 'play'
   if (game && playing()) {
     while (dt > 0) {
       const step = Math.min(dt, 1 / 60)

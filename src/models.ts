@@ -116,6 +116,34 @@ export function bake(p: TransformNode) {
 }
 const ink = '271c30',
   cream = 'fff5df'
+
+// Origin is the grip, so a carried item can follow the jaw or paw joint.
+export function makeWeapon(kind: number) {
+  const model = node()
+  if (kind === 0) {
+    tube(model, [v(-0.58, 0, 0), v(0.86, 0, 0), v(1.42, 0.09, 0.18)], 0.061, 'ffe696')
+    tube(model, [v(-0.58, 0, 0), v(-0.19, 0, 0)], 0.088, 'ef568e')
+    tube(model, [v(1.42, 0.09, 0.18), v(1.66, 0, 0.31), v(1.7, -0.15, 0.62)], 0.035, cream)
+    ball(model, 1.7, -0.15, 0.62, 0.44, 0.44, 0.44, 'ff418e')
+    for (const s of [-1, 1])
+      ball(model, 1.7 + s * 0.13, -0.14, 0.89, 0.17, 0.13, 0.45, s > 0 ? 'fff7c8' : 'ff8aca').rotation.y = s * 0.5
+  } else if (kind === 1) {
+    tube(model, [
+      v(0, 0, 0.79), v(-0.99, 0, 0.16), v(-1, 0, 0.05), v(-0.9, 0, 0),
+      v(0.9, 0, 0), v(1, 0, 0.05), v(0.99, 0, 0.16), v(0, 0, 0.79),
+      v(0, 0, 1.02), v(0.19, 0, 1.14), v(0.3, 0, 1.03), v(0.28, 0, 0.9),
+    ], 0.068, '92efff')
+    tube(model, [v(-0.26, 0, 0), v(0.26, 0, 0)], 0.085, 'fff5bc')
+  } else {
+    drum(model, 0, 0, 0, 0.69, 0.62, 'ff8329')
+    for (const h of [-0.31, 0.31]) drum(model, 0, h, 0, 0.73, 0.08, 'ffeeab')
+    drum(model, 0, 0.359, 0, 0.55, 0.024, 'bc6041')
+    box(model, 0, 0.39, 0.04, 0.14, 0.045, 0.31, 'fff3bb')
+    drum(model, 0, 0, 0, 0.7, 0.16, 'fff3bb')
+  }
+  bake(model)
+  return model
+}
 export function makeCat(id: number, wear: Outfit) {
   const root = node(),
     body = node(root),
